@@ -551,7 +551,7 @@ private fun SetupTab(activity: MainActivity, tick: Int) {
                     GhostButton("Get key") { open(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))) }
                 }
                 Text("Model", color = C.InkDim, fontSize = 13.sp)
-                ChipRow(listOf("gemini-2.5-flash" to "Flash (smart)", "gemini-2.5-flash-lite" to "Flash-Lite (fast)", "gemini-2.5-pro" to "Pro (deep)"), s.model) { m -> Store.updateSettings { it.copy(model = m) } }
+                ChipRow(listOf("gemini-4-hydrogen" to "Gemini 4 Hydrogen", "gemini-2.5-flash" to "Flash (smart)", "gemini-2.5-flash-lite" to "Flash-Lite (fast)", "gemini-2.5-pro" to "Pro (deep)"), s.model) { m -> Store.updateSettings { it.copy(model = m) } }
             }
         }
 
