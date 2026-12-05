@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Brahma Echo</string>
+    <string name="accessibility_label">Brahma Echo Autopilot</string>
+    <string name="accessibility_description">Lets Brahma Echo open apps and tap, type and scroll for you when you ask it to do something on your phone. Brahma only acts while carrying out a task you gave it, and never types passwords, PINs or OTPs.</string>
+</resources>
