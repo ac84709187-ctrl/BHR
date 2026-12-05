@@ -11,7 +11,12 @@ import com.brahma.echo.automation.Apps
 import com.brahma.echo.automation.BrahmaAccessibilityService
 import com.brahma.echo.automation.BrahmaNotificationListener
 import com.brahma.echo.automation.NotifLog
+import com.brahma.echo.call.CallActivity
 import com.brahma.echo.data.Store
+import com.brahma.echo.video.VideoTools
+import com.brahma.echo.voice.Speaker
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import com.brahma.echo.schedule.Briefing
 import kotlinx.coroutines.delay
 import org.json.JSONArray
@@ -32,7 +37,7 @@ object ConfirmGate {
 /** Brahma's tools: declarations for Gemini plus the code that carries them out. */
 object Tools {
     private val RISKY = Regex(
-        "\\b(send|pay|payment|buy|purchase|place order|order now|checkout|check out|transfer|delete|remove|uninstall|post|publish|confirm|subscribe|book now|proceed)\\b",
+        "\\b(send|pay|payment|buy|purchase|place order|order now|checkout|check out|transfer|delete|remove|uninstall|post|publish|confirm|subscribe|book now|proceed|upload)\\b",
         RegexOption.IGNORE_CASE
     )
 
@@ -63,7 +68,10 @@ object Tools {
                 obj("text" to str("Text to type"), "element" to int("Optional element number of the field"), "submit" to bool("Press enter after typing"), required = listOf("text"))))
             .put(fn("scroll", "Scroll the screen.", obj("direction" to str("down, up, left or right"), required = listOf("direction"))))
             .put(fn("press_button", "Press a system button.", obj("button" to str("back, home, recents, notifications or quick_settings"), required = listOf("button"))))
-            .put(fn("wait", "Wait for something to load.", obj("seconds" to num("1 to 10"), required = listOf("seconds"))))
+            .put(fn("wait", "Wait for something to load.", obj("seconds" to num("1 to 30"), required = listOf("seconds"))))
+            .put(fn("wait_for_screen", "Wait (checking every few seconds) until any of these words appear on screen, e.g. when Gemini is generating a video. Returns as soon as one appears.",
+                obj("texts" to str("Comma-separated words to look for, e.g. Download,Share,ready"), "max_seconds" to int("Up to 420, default 240"), required = listOf("texts"))))
+            .put(fn("say", "Speak a short line aloud right now, while you keep working (progress updates on a call). Waits until it's spoken.", obj("text" to str("One short sentence"), required = listOf("text"))))
             .put(fn("look_at_screen", "Take a screenshot and have vision answer a question about it. Use when read_screen isn't enough (videos, images, games, unlabeled icons).",
                 obj("question" to str("What to find or describe"), required = listOf("question"))))
             .put(fn("open_link", "Open a web link or app deep link.", obj("url" to str("https:// link"), required = listOf("url"))))
@@ -88,6 +96,15 @@ object Tools {
             // memory
             .put(fn("remember_fact", "Save a durable fact about the user (name, city, goals, people, preferences).", obj("fact" to str("The fact"), "category" to str("identity, location, project, preference, people or general"), required = listOf("fact"))))
             .put(fn("learn_rule", "Save a standing rule for how Brahma should behave (when the user corrects you or says always/never).", obj("rule" to str("The rule"), required = listOf("rule"))))
+            // daily YouTube video
+            .put(fn("save_video_plan", "Save today's video plan: topic, YouTube title, description (with hashtags) and tags.",
+                obj("topic" to str("The topic"), "title" to str("Catchy title, max 70 characters"), "description" to str("2-4 lines plus 3-5 hashtags"), "tags" to str("10-15 comma-separated tags"), required = listOf("topic", "title"))))
+            .put(fn("find_new_video", "Find the video file just downloaded (e.g. from Gemini) and save it as today's video.", obj("minutes" to int("Look back this many minutes, default 30"))))
+            .put(fn("show_video", "Play today's video for the user."))
+            .put(fn("return_to_call", "Bring the call screen back to the front after working in other apps (or notify the user that the video is ready if they hung up)."))
+            .put(fn("approve_video", "Record the user's approval to publish today's video. Only call right after the user clearly said approve / post it. Brahma checks their words."))
+            .put(fn("share_to_youtube", "After approval: open the YouTube app's upload flow with today's video file. Then fill in title/description on its screens and tap Upload."))
+            .put(fn("mark_published", "Mark today's video as published after YouTube confirms the upload."))
             .put(fn("forget", "Delete remembered facts and rules containing this text.", obj("text" to str("Text to match"), required = listOf("text"))))
     }
 
@@ -101,6 +118,15 @@ object Tools {
         "scroll" -> "Scrolling ${args.optString("direction")}"
         "press_button" -> "Pressing ${args.optString("button")}"
         "wait" -> "Waiting"
+        "wait_for_screen" -> "Waiting for: ${args.optString("texts").take(40)}"
+        "say" -> "Saying: ${args.optString("text").take(40)}"
+        "save_video_plan" -> "Video plan: ${args.optString("title").take(40)}"
+        "find_new_video" -> "Finding the downloaded video"
+        "show_video" -> "Playing today's video"
+        "return_to_call" -> "Back to the call"
+        "approve_video" -> "Recording your approval"
+        "share_to_youtube" -> "Opening YouTube upload"
+        "mark_published" -> "Marking video published"
         "look_at_screen" -> "Looking at the screen"
         "open_link" -> "Opening link"
         "youtube_search" -> "Searching YouTube for \"${args.optString("query").take(40)}\""
@@ -152,6 +178,11 @@ object Tools {
             "tap" -> {
                 val i = a.optInt("element", -1)
                 val lbl = svc.labelOf(i)
+                // Nothing gets published on YouTube unless the user approved today's video.
+                if (lbl != null && svc.currentPackage() == VideoTools.YOUTUBE && VideoTools.PUBLISH_LABEL.containsMatchIn(lbl)) {
+                    return if (VideoTools.isApproved()) { val r = svc.tap(i); svc.settle(); ok(r) }
+                    else err("Blocked: \"$lbl\" would publish on YouTube, but the user hasn't approved today's video. Ask them: approve, revise, or show me?")
+                }
                 if (Store.settings.value.confirmRisky && lbl != null && RISKY.containsMatchIn(lbl) && !ConfirmGate.isOpen()) {
                     Agent.awaitingConfirm = true
                     JSONObject().put("needs_confirmation", "Tapping \"$lbl\" could send, pay, post or delete something. Stop and ask the user to confirm in one short question. Do not tap it until they say yes.")
@@ -184,7 +215,68 @@ object Tools {
                 BrahmaAccessibilityService.instance?.settle(3000) ?: delay(1500)
                 ok("Opened ${app.label}. Call read_screen to see it.")
             }
-            "wait" -> { delay((a.optDouble("seconds", 2.0).coerceIn(0.5, 10.0) * 1000).toLong()); ok("Waited.") }
+            "wait" -> { delay((a.optDouble("seconds", 2.0).coerceIn(0.5, 30.0) * 1000).toLong()); ok("Waited.") }
+            "wait_for_screen" -> {
+                val svc = BrahmaAccessibilityService.instance ?: return err("Phone control is off. Ask the user to turn on 'Brahma Echo Autopilot' in Setup.")
+                val words = a.optString("texts").split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                if (words.isEmpty()) return err("Give texts to look for.")
+                val until = System.currentTimeMillis() + a.optInt("max_seconds", 240).coerceIn(5, 420) * 1000L
+                while (System.currentTimeMillis() < until) {
+                    if (BrahmaAccessibilityService.isLocked(context)) return err("The phone got locked. Ask the user to unlock it.")
+                    val screen = svc.readScreen()
+                    val hit = words.firstOrNull { screen.contains(it, ignoreCase = true) }
+                    if (hit != null) return ok("\"$hit\" is on screen now. Call read_screen for element numbers.")
+                    delay(4000)
+                }
+                ok("None of [${words.joinToString()}] appeared yet. read_screen or look_at_screen to see what's happening.")
+            }
+            "say" -> {
+                val done = CompletableDeferred<Unit>()
+                Speaker.speak(a.optString("text")) { done.complete(Unit) }
+                withTimeoutOrNull(45_000) { done.await() }
+                ok("Said it.")
+            }
+            "save_video_plan" -> {
+                val v = VideoTools.savePlan(a.optString("topic"), a.optString("title"), a.optString("description"), a.optString("tags"))
+                ok("Saved plan for ${v.date}: \"${v.title}\".")
+            }
+            "find_new_video" -> {
+                if (!VideoTools.canReadVideos(context)) return err("Brahma can't see videos on the phone. Ask the user to allow 'Photos and videos' (Allow all) in Brahma's Setup, or use Gemini's Share button to send it to YouTube instead.")
+                VideoTools.findNewVideo(context, a.optInt("minutes", 30)).ifBlank { null }?.let { ok(it) }
+                    ?: err("No new video saved in that time. Make sure the Download finished (check for a 'Downloaded' message), then try again.")
+            }
+            "show_video" -> {
+                val v = Store.todayVideo()
+                if (v.uri.isBlank()) return err("Today's video file isn't saved yet.")
+                if (!startActivity(context, VideoTools.viewIntent(v.uri))) return err("No video player could open it.")
+                ok("Playing it. The user can press Back to return.")
+            }
+            "return_to_call" -> {
+                if (VideoTools.callIsOpen()) {
+                    startActivity(context, CallActivity.bringToFront(context))
+                    delay(1200)
+                    ok("Call screen is back. Now give your spoken reply.")
+                } else {
+                    VideoTools.notifyReady(context)
+                    ok("The user isn't on the call; I sent them a 'video ready' notification.")
+                }
+            }
+            "approve_video" -> {
+                VideoTools.approve(Agent.lastUserText)?.let { return err(it) }
+                ok("Approved. Now share_to_youtube and complete the upload.")
+            }
+            "share_to_youtube" -> {
+                val v = Store.todayVideo()
+                if (!VideoTools.isApproved(v)) return err("Not approved yet. Ask the user to approve first.")
+                if (v.uri.isBlank()) return err("No downloaded file. Open the video in the Gemini app and use its Share button, then choose YouTube.")
+                if (!startActivity(context, VideoTools.shareToYouTubeIntent(v))) return err("The YouTube app isn't installed or refused the video.")
+                BrahmaAccessibilityService.instance?.settle(4000) ?: delay(3000)
+                ok("YouTube opened with the video. read_screen and continue: Next, fill title \"${v.title}\" and description, then Upload.")
+            }
+            "mark_published" -> {
+                Store.updateVideo { it.copy(status = "published") }
+                ok("Marked as published.")
+            }
             "open_link" -> {
                 val url = a.optString("url")
                 if (!url.startsWith("http://") && !url.startsWith("https://")) return err("Only http(s) links.")

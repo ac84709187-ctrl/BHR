@@ -8,6 +8,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.brahma.echo.BrahmaApp
 import com.brahma.echo.R
+import com.brahma.echo.call.CallRinger
+import com.brahma.echo.call.CallSession
 import com.brahma.echo.data.Store
 import com.brahma.echo.voice.Speaker
 import kotlinx.coroutines.CompletableDeferred
@@ -60,7 +62,16 @@ class BriefingService : Service() {
         val s = Store.settings.value
         val who = if (s.ownerName.isNotBlank()) s.ownerName + ", " else ""
         when (kind) {
-            Scheduler.ACTION_MORNING, Scheduler.ACTION_EVENING -> {
+            Scheduler.ACTION_MORNING, ACTION_CALL_NOW -> if (kind == ACTION_CALL_NOW || (s.morningCall && s.apiKey.isNotBlank())) {
+                // Brahma calls: ring until answered; the call screen takes over the conversation.
+                if (!CallSession.active.value) CallRinger.ring(this@BriefingService)
+            } else {
+                val text = withTimeoutOrNull(60_000) { Briefing.compose(this@BriefingService, true) } ?: Briefing.localSummary(this, true)
+                Notifier.briefing(this, "Morning briefing", text)
+                Store.addChat("brahma", text)
+                if (s.speakBriefings) say(text)
+            }
+            Scheduler.ACTION_EVENING -> {
                 val morning = kind == Scheduler.ACTION_MORNING
                 val text = withTimeoutOrNull(60_000) { Briefing.compose(this@BriefingService, morning) } ?: Briefing.localSummary(this, morning)
                 Notifier.briefing(this, if (morning) "Morning briefing" else "Evening review", text)
@@ -88,6 +99,16 @@ class BriefingService : Service() {
         val done = CompletableDeferred<Unit>()
         Speaker.speak(text) { done.complete(Unit) }
         withTimeoutOrNull(120_000) { done.await() }
+    }
+
+    companion object {
+        const val ACTION_CALL_NOW = "com.brahma.echo.CALL_NOW"
+
+        /** "Call me now" from Setup: rings exactly like the scheduled call. */
+        fun callNow(context: android.content.Context) {
+            val i = Intent(context, BriefingService::class.java).putExtra("kind", ACTION_CALL_NOW)
+            androidx.core.content.ContextCompat.startForegroundService(context, i)
+        }
     }
 
     override fun onDestroy() {

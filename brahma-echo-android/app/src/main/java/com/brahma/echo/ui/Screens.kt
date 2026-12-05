@@ -500,6 +500,11 @@ private fun SetupTab(activity: MainActivity, tick: Int) {
     val cal = remember(tick) { activity.granted(Manifest.permission.READ_CALENDAR) }
     val battery = remember(tick) { ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName) }
     val exact = remember(tick) { Scheduler.canExact(ctx) }
+    val fullScreen = remember(tick) {
+        Build.VERSION.SDK_INT < 34 || ctx.getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent()
+    }
+    val videos = remember(tick) { com.brahma.echo.video.VideoTools.canReadVideos(ctx) }
+    val video by Store.video.collectAsState()
     val assistant = remember(tick) {
         if (Build.VERSION.SDK_INT >= 29) ctx.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true
         else Settings.Secure.getString(ctx.contentResolver, "assistant")?.contains(ctx.packageName) == true
@@ -542,6 +547,12 @@ private fun SetupTab(activity: MainActivity, tick: Int) {
             if (Build.VERSION.SDK_INT >= 31) SetupRow("Exact alarms", "Reminders ring at the exact minute", exact) {
                 open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + ctx.packageName)))
             }
+            if (Build.VERSION.SDK_INT >= 34) SetupRow("Ring like a call", "Full-screen call even when the phone is locked", fullScreen) {
+                open(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + ctx.packageName)))
+            }
+            SetupRow("Photos and videos", "So Brahma can find the video Gemini downloads (choose Allow all)", videos) {
+                activity.requestPermission(com.brahma.echo.video.VideoTools.readPermission())
+            }
             SetupRow("Calendar", "Include your Google Calendar in briefings (optional)", cal) { activity.requestPermission(Manifest.permission.READ_CALENDAR) }
             SetupRow("Default assistant", "Long-press home/power opens Brahma: Digital assistant app → Brahma Echo", assistant) {
                 open(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
@@ -561,13 +572,40 @@ private fun SetupTab(activity: MainActivity, tick: Int) {
         }
 
         Section("4 · Daily briefings") {
-            TimeRow("Morning briefing", s.morningMinutes, s.morningOn, onToggle = { v -> Store.updateSettings { it.copy(morningOn = v) } }) { m -> Store.updateSettings { it.copy(morningMinutes = m) } }
+            TimeRow(if (s.morningCall) "Morning call" else "Morning briefing", s.morningMinutes, s.morningOn, onToggle = { v -> Store.updateSettings { it.copy(morningOn = v) } }) { m -> Store.updateSettings { it.copy(morningMinutes = m) } }
             TimeRow("Evening progress review", s.eveningMinutes, s.eveningOn, onToggle = { v -> Store.updateSettings { it.copy(eveningOn = v) } }) { m -> Store.updateSettings { it.copy(eveningMinutes = m) } }
+            ToggleRow("Brahma calls me", "At the morning time your phone rings like a call; answer and Brahma talks you through the day", s.morningCall) { v -> Store.updateSettings { it.copy(morningCall = v) } }
             ToggleRow("Speak briefings aloud", "Even with the screen off", s.speakBriefings) { v -> Store.updateSettings { it.copy(speakBriefings = v) } }
             ToggleRow("Weather & news in morning briefing", "Uses Google Search through Gemini", s.briefingWeb) { v -> Store.updateSettings { it.copy(briefingWeb = v) } }
         }
 
-        Section("5 · Behaviour") {
+        Section("5 · Daily YouTube video") {
+            ToggleRow("Make a video every day", "On the morning call Brahma picks a topic, has your Gemini Gem make the video, and posts it only after you approve", s.dailyVideo) { v ->
+                Store.updateSettings { it.copy(dailyVideo = v, morningCall = if (v) true else it.morningCall, morningOn = if (v) true else it.morningOn) }
+            }
+            if (s.dailyVideo) {
+                Field(s.gemName, { v -> Store.updateSettings { it.copy(gemName = v) } }, "Your Gem's exact name in the Gemini app", Modifier.fillMaxWidth())
+                Field(s.channelNiche, { v -> Store.updateSettings { it.copy(channelNiche = v) } }, "Channel niche (e.g. AI stories, space facts)", Modifier.fillMaxWidth())
+                Field(s.videoNotes, { v -> Store.updateSettings { it.copy(videoNotes = v) } }, "Extra notes for every video (optional)", Modifier.fillMaxWidth(), single = false)
+                val v = video?.takeIf { it.date == java.time.LocalDate.now().toString() }
+                Text(
+                    if (v == null) "Today's video: not started" else "Today's video: ${v.status}" + (if (v.title.isNotBlank()) " · ${v.title}" else ""),
+                    color = C.InkDim, fontSize = 13.sp
+                )
+                Text(
+                    "Needs: Phone control, Photos and videos, Ring like a call, and the YouTube and Gemini apps signed in. Your phone must be unlocked while Brahma works, so answer the call and unlock.",
+                    color = C.InkFaint, fontSize = 12.sp
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GoldButton("Call me now") { com.brahma.echo.schedule.BriefingService.callNow(ctx) }
+                if (s.dailyVideo) GhostButton("Restart today's video") {
+                    Store.updateVideo { com.brahma.echo.data.VideoJob(it.date) }
+                }
+            }
+        }
+
+        Section("6 · Behaviour") {
             ToggleRow("Speak replies", "Brahma answers out loud", s.speakReplies) { v -> Store.updateSettings { it.copy(speakReplies = v) } }
             ToggleRow("Ask before risky taps", "Confirm before Send, Pay, Buy, Delete, Post", s.confirmRisky) { v -> Store.updateSettings { it.copy(confirmRisky = v) } }
         }

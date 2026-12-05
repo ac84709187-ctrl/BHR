@@ -34,6 +34,7 @@ class BrahmaApp : Application() {
         const val CH_AGENT = "brahma_agent"
         const val CH_BRIEFING = "brahma_briefing"
         const val CH_REMINDER = "brahma_reminder"
+        const val CH_CALL = "brahma_call"
 
         fun createChannels(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java)
@@ -45,6 +46,14 @@ class BrahmaApp : Application() {
             nm.createNotificationChannel(
                 NotificationChannel(CH_BRIEFING, "Daily briefings", NotificationManager.IMPORTANCE_DEFAULT).apply {
                     description = "Morning briefing and evening progress review"
+                }
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CH_CALL, "Calls from Brahma", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Brahma's daily call (it plays your ringtone itself)"
+                    setSound(null, null)
+                    enableVibration(false)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
                 }
             )
             nm.createNotificationChannel(

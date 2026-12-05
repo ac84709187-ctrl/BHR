@@ -69,6 +69,7 @@ object Speaker {
 
     private fun speakNow(text: String, onDone: (() -> Unit)?) {
         val engine = tts ?: run { onDone?.invoke(); return }
+        speaking.value = true // set now (not on onStart) so nobody starts listening in the gap before audio begins
         val hindi = text.any { it in 'ऀ'..'ॿ' }
         val locale = if (hindi) Locale("hi", "IN") else Locale("en", "IN")
         val res = engine.setLanguage(locale)
@@ -79,7 +80,8 @@ object Speaker {
         val chunks = text.chunkedBySentence(3500)
         chunks.forEachIndexed { i, c ->
             val uid = if (i == chunks.lastIndex) id else "$id-$i"
-            engine.speak(c, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, uid)
+            val r = engine.speak(c, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, uid)
+            if (r == TextToSpeech.ERROR && i == chunks.lastIndex) finish(id)
         }
     }
 

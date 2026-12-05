@@ -35,6 +35,26 @@ data class Settings(
     val briefingWeb: Boolean = true,
     val confirmRisky: Boolean = true,
     val voiceLang: String = "en-IN",
+    // Daily YouTube video
+    val dailyVideo: Boolean = false,
+    val morningCall: Boolean = true,
+    val gemName: String = "",
+    val channelNiche: String = "",
+    val videoNotes: String = "",
+)
+
+/** Today's video: what Brahma is making, where the file is, and whether the user approved it. */
+data class VideoJob(
+    val date: String,
+    val topic: String = "",
+    val title: String = "",
+    val description: String = "",
+    val tags: String = "",
+    val uri: String = "",
+    val fileName: String = "",
+    val status: String = "planning", // planning | making | ready | approved | published
+    val approvedAt: Long = 0,
+    val revisions: Int = 0,
 )
 
 fun newId(): String = UUID.randomUUID().toString().substring(0, 8)
@@ -55,6 +75,7 @@ object Store {
     val events = MutableStateFlow<List<Event>>(emptyList())
     val reminders = MutableStateFlow<List<Reminder>>(emptyList())
     val chat = MutableStateFlow<List<ChatMsg>>(emptyList())
+    val video = MutableStateFlow<VideoJob?>(null)
 
     /** Called whenever anything time-related changes so alarms get rescheduled. */
     var onScheduleChanged: (() -> Unit)? = null
@@ -68,6 +89,13 @@ object Store {
         tasks.value = readList("tasks") { Task(it.getString("id"), it.getString("title"), it.optBoolean("done"), it.optString("due"), it.optLong("at"), it.optLong("doneAt")) }
         events.value = readList("events") { Event(it.getString("id"), it.getString("title"), it.getLong("start"), it.optLong("end"), it.optInt("remindBefore", 10)) }
         reminders.value = readList("reminders") { Reminder(it.getString("id"), it.getString("text"), it.getLong("at"), it.optBoolean("fired")) }
+        video.value = runCatching {
+            val o = JSONObject(prefs.getString("video", "") ?: "")
+            VideoJob(
+                o.getString("date"), o.optString("topic"), o.optString("title"), o.optString("description"), o.optString("tags"),
+                o.optString("uri"), o.optString("fileName"), o.optString("status", "planning"), o.optLong("approvedAt"), o.optInt("revisions"),
+            )
+        }.getOrNull()
         chat.value = readList("chat") { ChatMsg(it.getString("id"), it.getString("role"), it.getString("text"), it.optLong("at")) }
     }
 
@@ -93,6 +121,11 @@ object Store {
             briefingWeb = o.optBoolean("briefingWeb", d.briefingWeb),
             confirmRisky = o.optBoolean("confirmRisky", d.confirmRisky),
             voiceLang = o.optString("voiceLang", d.voiceLang),
+            dailyVideo = o.optBoolean("dailyVideo", d.dailyVideo),
+            morningCall = o.optBoolean("morningCall", d.morningCall),
+            gemName = o.optString("gemName", d.gemName),
+            channelNiche = o.optString("channelNiche", d.channelNiche),
+            videoNotes = o.optString("videoNotes", d.videoNotes),
         )
     }
 
@@ -108,6 +141,8 @@ object Store {
             .put("morningOn", s.morningOn).put("eveningOn", s.eveningOn)
             .put("speakReplies", s.speakReplies).put("speakBriefings", s.speakBriefings)
             .put("briefingWeb", s.briefingWeb).put("confirmRisky", s.confirmRisky).put("voiceLang", s.voiceLang)
+            .put("dailyVideo", s.dailyVideo).put("morningCall", s.morningCall).put("gemName", s.gemName)
+            .put("channelNiche", s.channelNiche).put("videoNotes", s.videoNotes)
         prefs.edit().putString("settings", o.toString()).apply()
         if (old.morningMinutes != s.morningMinutes || old.eveningMinutes != s.eveningMinutes ||
             old.morningOn != s.morningOn || old.eveningOn != s.eveningOn
@@ -250,6 +285,31 @@ object Store {
 
     @Synchronized
     fun removeReminder(id: String) { reminders.value = reminders.value.filterNot { it.id == id }; saveReminders() }
+
+    // ---------- daily video ----------
+    /** Today's job, starting a fresh one if the stored job is from another day. */
+    @Synchronized
+    fun todayVideo(): VideoJob {
+        val today = LocalDate.now().toString()
+        val v = video.value
+        return if (v != null && v.date == today) v else VideoJob(today).also { saveVideo(it) }
+    }
+
+    @Synchronized
+    fun updateVideo(change: (VideoJob) -> VideoJob): VideoJob {
+        val v = change(todayVideo())
+        saveVideo(v)
+        return v
+    }
+
+    private fun saveVideo(v: VideoJob) {
+        video.value = v
+        prefs.edit().putString(
+            "video", JSONObject().put("date", v.date).put("topic", v.topic).put("title", v.title).put("description", v.description)
+                .put("tags", v.tags).put("uri", v.uri).put("fileName", v.fileName).put("status", v.status)
+                .put("approvedAt", v.approvedAt).put("revisions", v.revisions).toString()
+        ).apply()
+    }
 
     // ---------- chat ----------
     @Synchronized
