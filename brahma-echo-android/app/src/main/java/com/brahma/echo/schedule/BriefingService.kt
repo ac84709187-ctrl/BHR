@@ -62,7 +62,7 @@ class BriefingService : Service() {
         when (kind) {
             Scheduler.ACTION_MORNING, Scheduler.ACTION_EVENING -> {
                 val morning = kind == Scheduler.ACTION_MORNING
-                val text = withTimeoutOrNull(60_000) { Briefing.compose(this, morning) } ?: Briefing.localSummary(this, morning)
+                val text = withTimeoutOrNull(60_000) { Briefing.compose(this@BriefingService, morning) } ?: Briefing.localSummary(this, morning)
                 Notifier.briefing(this, if (morning) "Morning briefing" else "Evening review", text)
                 Store.addChat("brahma", text)
                 if (s.speakBriefings) say(text)

@@ -146,133 +146,137 @@ object Tools {
         }
     }
 
-    private suspend fun phoneTool(context: Context, svc: BrahmaAccessibilityService, name: String, a: JSONObject): JSONObject = when (name) {
-        "read_screen" -> ok(svc.readScreen())
-        "tap" -> {
-            val i = a.optInt("element", -1)
-            val lbl = svc.labelOf(i)
-            if (Store.settings.value.confirmRisky && lbl != null && RISKY.containsMatchIn(lbl) && !ConfirmGate.isOpen()) {
-                Agent.awaitingConfirm = true
-                JSONObject().put("needs_confirmation", "Tapping \"$lbl\" could send, pay, post or delete something. Stop and ask the user to confirm in one short question. Do not tap it until they say yes.")
-            } else {
-                val r = svc.tap(i); svc.settle(); ok(r)
+    private suspend fun phoneTool(context: Context, svc: BrahmaAccessibilityService, name: String, a: JSONObject): JSONObject {
+        return when (name) {
+            "read_screen" -> ok(svc.readScreen())
+            "tap" -> {
+                val i = a.optInt("element", -1)
+                val lbl = svc.labelOf(i)
+                if (Store.settings.value.confirmRisky && lbl != null && RISKY.containsMatchIn(lbl) && !ConfirmGate.isOpen()) {
+                    Agent.awaitingConfirm = true
+                    JSONObject().put("needs_confirmation", "Tapping \"$lbl\" could send, pay, post or delete something. Stop and ask the user to confirm in one short question. Do not tap it until they say yes.")
+                } else {
+                    val r = svc.tap(i); svc.settle(); ok(r)
+                }
             }
+            "long_press" -> { val r = svc.longPress(a.optInt("element", -1)); svc.settle(); ok(r) }
+            "type_text" -> {
+                val el = if (a.has("element") && !a.isNull("element")) a.optInt("element") else null
+                val r = svc.typeText(el, a.optString("text"), a.optBoolean("submit", false)); svc.settle(); ok(r)
+            }
+            "scroll" -> { val r = svc.scroll(a.optString("direction", "down")); svc.settle(1500); ok(r) }
+            "press_button" -> { val r = svc.pressButton(a.optString("button")); svc.settle(); ok(r) }
+            "look_at_screen" -> {
+                val jpg = svc.screenshotJpeg() ?: return err("Screenshots need Android 11 or newer, or this screen blocks them. Use read_screen.")
+                val s = Store.settings.value
+                ok(Gemini.vision(s.apiKey, s.model, "This is the user's phone screen. " + a.optString("question", "Describe what's on screen."), jpg))
+            }
+            else -> err("unknown tool $name")
         }
-        "long_press" -> { val r = svc.longPress(a.optInt("element", -1)); svc.settle(); ok(r) }
-        "type_text" -> {
-            val el = if (a.has("element") && !a.isNull("element")) a.optInt("element") else null
-            val r = svc.typeText(el, a.optString("text"), a.optBoolean("submit", false)); svc.settle(); ok(r)
-        }
-        "scroll" -> { val r = svc.scroll(a.optString("direction", "down")); svc.settle(1500); ok(r) }
-        "press_button" -> { val r = svc.pressButton(a.optString("button")); svc.settle(); ok(r) }
-        "look_at_screen" -> {
-            val jpg = svc.screenshotJpeg() ?: return err("Screenshots need Android 11 or newer, or this screen blocks them. Use read_screen.")
-            val s = Store.settings.value
-            ok(Gemini.vision(s.apiKey, s.model, "This is the user's phone screen. " + a.optString("question", "Describe what's on screen."), jpg))
-        }
-        else -> err("unknown tool $name")
     }
 
-    private suspend fun otherTool(context: Context, name: String, a: JSONObject): JSONObject = when (name) {
-        "open_app" -> {
-            val app = Apps.find(context, a.optString("name")) ?: return err("No installed app matches \"${a.optString("name")}\".")
-            val intent = Apps.launchIntent(context, app.pkg) ?: return err("${app.label} can't be opened directly.")
-            if (!startActivity(context, intent)) return err("Android blocked opening ${app.label}.")
-            BrahmaAccessibilityService.instance?.settle(3000) ?: delay(1500)
-            ok("Opened ${app.label}. Call read_screen to see it.")
-        }
-        "wait" -> { delay((a.optDouble("seconds", 2.0).coerceIn(0.5, 10.0) * 1000).toLong()); ok("Waited.") }
-        "open_link" -> {
-            val url = a.optString("url")
-            if (!url.startsWith("http://") && !url.startsWith("https://")) return err("Only http(s) links.")
-            if (!startActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)))) return err("No app can open that link.")
-            BrahmaAccessibilityService.instance?.settle(3000) ?: delay(1500)
-            ok("Opened $url.")
-        }
-        "youtube_search" -> {
-            val q = a.optString("query")
-            val yt = Intent(Intent.ACTION_SEARCH).setPackage("com.google.android.youtube").putExtra("query", q)
-            val opened = startActivity(context, yt) ||
-                startActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(q))))
-            if (!opened) return err("YouTube couldn't be opened.")
-            BrahmaAccessibilityService.instance?.settle(3500) ?: delay(2000)
-            ok("YouTube results for \"$q\" are open. read_screen to pick a video.")
-        }
-        "web_search" -> {
-            val s = Store.settings.value
-            ok(Gemini.searchAnswer(s.apiKey, s.model, a.optString("question") + "\nAnswer briefly with the key facts and figures. Today is " + LocalDate.now() + "."))
-        }
-        "set_alarm" -> {
-            val i = Intent(AlarmClock.ACTION_SET_ALARM)
-                .putExtra(AlarmClock.EXTRA_HOUR, a.optInt("hour"))
-                .putExtra(AlarmClock.EXTRA_MINUTES, a.optInt("minute"))
-                .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-            a.optString("label").takeIf { it.isNotBlank() }?.let { i.putExtra(AlarmClock.EXTRA_MESSAGE, it) }
-            if (startActivity(context, i)) ok("Alarm set for %02d:%02d.".format(a.optInt("hour"), a.optInt("minute"))) else err("No clock app accepted the alarm.")
-        }
-        "set_timer" -> {
-            val i = Intent(AlarmClock.ACTION_SET_TIMER)
-                .putExtra(AlarmClock.EXTRA_LENGTH, a.optInt("seconds").coerceIn(1, 86_399))
-                .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-            a.optString("label").takeIf { it.isNotBlank() }?.let { i.putExtra(AlarmClock.EXTRA_MESSAGE, it) }
-            if (startActivity(context, i)) ok("Timer started.") else err("No clock app accepted the timer.")
-        }
-        "flashlight" -> {
-            val cm = context.getSystemService(CameraManager::class.java)
-            val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
-                ?: return err("This phone has no flashlight.")
-            cm.setTorchMode(id, a.optBoolean("on"))
-            ok("Flashlight ${if (a.optBoolean("on")) "on" else "off"}.")
-        }
-        "battery_status" -> {
-            val bm = context.getSystemService(BatteryManager::class.java)
-            val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-            ok("Battery $pct%, ${if (bm.isCharging) "charging" else "not charging"}.")
-        }
-        "read_notifications" -> {
-            if (!BrahmaNotificationListener.isEnabled(context)) return err("Notification access is off. Tell the user to enable it in Brahma's Setup screen.")
-            val h = a.optInt("hours", 6).coerceIn(1, 48)
-            val items = NotifLog.recent(context, System.currentTimeMillis() - h * 3_600_000L, 25)
-            if (items.isEmpty()) ok("No notifications in the last $h hours.")
-            else ok(items.joinToString("\n") { "${Briefing.timeOf(it.at)} ${it.app}: ${it.title} — ${it.text}" })
-        }
-        "get_schedule" -> {
-            val d = parseDay(a.optString("day", "today"))
-            ok(Briefing.dayData(context, d) + "\n" + Briefing.progressData())
-        }
-        "add_event" -> {
-            val start = parseLocal(a.optString("start")) ?: return err("start must look like 2026-12-05T18:30")
-            val dur = a.optInt("duration_minutes", 60).coerceIn(5, 24 * 60)
-            val e = Store.addEvent(a.optString("title"), start, start + dur * 60_000L, a.optInt("remind_minutes_before", 10))
-            ok("Added \"${e.title}\" on ${dateOf(e.start)} at ${Briefing.timeOf(e.start)} (id ${e.id}). I'll alert ${e.remindBefore} min before.")
-        }
-        "delete_event" -> {
-            val id = a.optString("id")
-            if (Store.events.value.none { it.id == id }) return err("No event with id $id.")
-            Store.removeEvent(id); ok("Deleted.")
-        }
-        "add_task" -> { val t = Store.addTask(a.optString("title"), a.optString("due")); ok("Task added (id ${t.id}).") }
-        "complete_task" -> {
-            val q = a.optString("task").trim()
-            val t = Store.tasks.value.find { it.id == q } ?: Store.tasks.value.filter { !it.done }.find { it.title.contains(q, true) }
-                ?: return err("No open task matches \"$q\".")
-            Store.setTaskDone(t.id, true); ok("Marked done: ${t.title}.")
-        }
-        "set_reminder" -> {
-            val at = when {
-                a.has("minutes_from_now") && !a.isNull("minutes_from_now") -> System.currentTimeMillis() + (a.optDouble("minutes_from_now") * 60_000).toLong()
-                a.optString("at").isNotBlank() -> parseLocal(a.optString("at")) ?: return err("at must look like 2026-12-05T18:30")
-                else -> return err("Give minutes_from_now or at.")
+    private suspend fun otherTool(context: Context, name: String, a: JSONObject): JSONObject {
+        return when (name) {
+            "open_app" -> {
+                val app = Apps.find(context, a.optString("name")) ?: return err("No installed app matches \"${a.optString("name")}\".")
+                val intent = Apps.launchIntent(context, app.pkg) ?: return err("${app.label} can't be opened directly.")
+                if (!startActivity(context, intent)) return err("Android blocked opening ${app.label}.")
+                BrahmaAccessibilityService.instance?.settle(3000) ?: delay(1500)
+                ok("Opened ${app.label}. Call read_screen to see it.")
             }
-            if (at < System.currentTimeMillis() - 60_000) return err("That time has already passed.")
-            val r = Store.addReminder(a.optString("text"), at)
-            ok("Reminder set for ${Briefing.timeOf(r.at)}${if (dateOf(r.at) != LocalDate.now()) " on " + dateOf(r.at) else ""}.")
+            "wait" -> { delay((a.optDouble("seconds", 2.0).coerceIn(0.5, 10.0) * 1000).toLong()); ok("Waited.") }
+            "open_link" -> {
+                val url = a.optString("url")
+                if (!url.startsWith("http://") && !url.startsWith("https://")) return err("Only http(s) links.")
+                if (!startActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)))) return err("No app can open that link.")
+                BrahmaAccessibilityService.instance?.settle(3000) ?: delay(1500)
+                ok("Opened $url.")
+            }
+            "youtube_search" -> {
+                val q = a.optString("query")
+                val yt = Intent(Intent.ACTION_SEARCH).setPackage("com.google.android.youtube").putExtra("query", q)
+                val opened = startActivity(context, yt) ||
+                    startActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(q))))
+                if (!opened) return err("YouTube couldn't be opened.")
+                BrahmaAccessibilityService.instance?.settle(3500) ?: delay(2000)
+                ok("YouTube results for \"$q\" are open. read_screen to pick a video.")
+            }
+            "web_search" -> {
+                val s = Store.settings.value
+                ok(Gemini.searchAnswer(s.apiKey, s.model, a.optString("question") + "\nAnswer briefly with the key facts and figures. Today is " + LocalDate.now() + "."))
+            }
+            "set_alarm" -> {
+                val i = Intent(AlarmClock.ACTION_SET_ALARM)
+                    .putExtra(AlarmClock.EXTRA_HOUR, a.optInt("hour"))
+                    .putExtra(AlarmClock.EXTRA_MINUTES, a.optInt("minute"))
+                    .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                a.optString("label").takeIf { it.isNotBlank() }?.let { i.putExtra(AlarmClock.EXTRA_MESSAGE, it) }
+                if (startActivity(context, i)) ok("Alarm set for %02d:%02d.".format(a.optInt("hour"), a.optInt("minute"))) else err("No clock app accepted the alarm.")
+            }
+            "set_timer" -> {
+                val i = Intent(AlarmClock.ACTION_SET_TIMER)
+                    .putExtra(AlarmClock.EXTRA_LENGTH, a.optInt("seconds").coerceIn(1, 86_399))
+                    .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                a.optString("label").takeIf { it.isNotBlank() }?.let { i.putExtra(AlarmClock.EXTRA_MESSAGE, it) }
+                if (startActivity(context, i)) ok("Timer started.") else err("No clock app accepted the timer.")
+            }
+            "flashlight" -> {
+                val cm = context.getSystemService(CameraManager::class.java)
+                val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
+                    ?: return err("This phone has no flashlight.")
+                cm.setTorchMode(id, a.optBoolean("on"))
+                ok("Flashlight ${if (a.optBoolean("on")) "on" else "off"}.")
+            }
+            "battery_status" -> {
+                val bm = context.getSystemService(BatteryManager::class.java)
+                val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                ok("Battery $pct%, ${if (bm.isCharging) "charging" else "not charging"}.")
+            }
+            "read_notifications" -> {
+                if (!BrahmaNotificationListener.isEnabled(context)) return err("Notification access is off. Tell the user to enable it in Brahma's Setup screen.")
+                val h = a.optInt("hours", 6).coerceIn(1, 48)
+                val items = NotifLog.recent(context, System.currentTimeMillis() - h * 3_600_000L, 25)
+                if (items.isEmpty()) ok("No notifications in the last $h hours.")
+                else ok(items.joinToString("\n") { "${Briefing.timeOf(it.at)} ${it.app}: ${it.title} — ${it.text}" })
+            }
+            "get_schedule" -> {
+                val d = parseDay(a.optString("day", "today"))
+                ok(Briefing.dayData(context, d) + "\n" + Briefing.progressData())
+            }
+            "add_event" -> {
+                val start = parseLocal(a.optString("start")) ?: return err("start must look like 2026-12-05T18:30")
+                val dur = a.optInt("duration_minutes", 60).coerceIn(5, 24 * 60)
+                val e = Store.addEvent(a.optString("title"), start, start + dur * 60_000L, a.optInt("remind_minutes_before", 10))
+                ok("Added \"${e.title}\" on ${dateOf(e.start)} at ${Briefing.timeOf(e.start)} (id ${e.id}). I'll alert ${e.remindBefore} min before.")
+            }
+            "delete_event" -> {
+                val id = a.optString("id")
+                if (Store.events.value.none { it.id == id }) return err("No event with id $id.")
+                Store.removeEvent(id); ok("Deleted.")
+            }
+            "add_task" -> { val t = Store.addTask(a.optString("title"), a.optString("due")); ok("Task added (id ${t.id}).") }
+            "complete_task" -> {
+                val q = a.optString("task").trim()
+                val t = Store.tasks.value.find { it.id == q } ?: Store.tasks.value.filter { !it.done }.find { it.title.contains(q, true) }
+                    ?: return err("No open task matches \"$q\".")
+                Store.setTaskDone(t.id, true); ok("Marked done: ${t.title}.")
+            }
+            "set_reminder" -> {
+                val at = when {
+                    a.has("minutes_from_now") && !a.isNull("minutes_from_now") -> System.currentTimeMillis() + (a.optDouble("minutes_from_now") * 60_000).toLong()
+                    a.optString("at").isNotBlank() -> parseLocal(a.optString("at")) ?: return err("at must look like 2026-12-05T18:30")
+                    else -> return err("Give minutes_from_now or at.")
+                }
+                if (at < System.currentTimeMillis() - 60_000) return err("That time has already passed.")
+                val r = Store.addReminder(a.optString("text"), at)
+                ok("Reminder set for ${Briefing.timeOf(r.at)}${if (dateOf(r.at) != LocalDate.now()) " on " + dateOf(r.at) else ""}.")
+            }
+            "get_progress" -> ok(Briefing.progressData())
+            "remember_fact" -> ok(if (Store.addFact(a.optString("fact"), a.optString("category", "general"))) "Saved." else "Already known.")
+            "learn_rule" -> ok(if (Store.addRule(a.optString("rule"))) "Rule learned." else "Rule was empty.")
+            "forget" -> ok("Forgot ${Store.forget(a.optString("text"))} item(s).")
+            else -> err("Unknown tool $name")
         }
-        "get_progress" -> ok(Briefing.progressData())
-        "remember_fact" -> ok(if (Store.addFact(a.optString("fact"), a.optString("category", "general"))) "Saved." else "Already known.")
-        "learn_rule" -> ok(if (Store.addRule(a.optString("rule"))) "Rule learned." else "Rule was empty.")
-        "forget" -> ok("Forgot ${Store.forget(a.optString("text"))} item(s).")
-        else -> err("Unknown tool $name")
     }
 
     private fun startActivity(context: Context, intent: Intent): Boolean {
