@@ -38,17 +38,17 @@ object CallRinger {
     val isRinging: Boolean get() = pending?.isActive == true
 
     /** Rings until answered, declined or [timeoutMs] passes. Call from a foreground service. */
-    suspend fun ring(context: Context, timeoutMs: Long = 60_000): Outcome {
+    suspend fun ring(context: Context, timeoutMs: Long = 60_000, reason: String? = null): Outcome {
         val app = context.applicationContext
         pending?.complete(Outcome.DECLINED)
         val d = CompletableDeferred<Outcome>()
         pending = d
-        postCallNotification(app)
+        postCallNotification(app, reason)
         startSound(app)
         val r = withTimeoutOrNull(timeoutMs) { d.await() } ?: Outcome.MISSED
         stopSound()
         cancel(app, NOTIF_ID)
-        if (r == Outcome.MISSED) postMissed(app)
+        if (r == Outcome.MISSED) postMissed(app, reason)
         pending = null
         return r
     }
@@ -116,7 +116,7 @@ object CallRinger {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-    private fun postCallNotification(context: Context) {
+    private fun postCallNotification(context: Context, reason: String?) {
         val s = Store.settings.value
         val caller = Person.Builder().setName(s.assistantName).setImportant(true).build()
         val decline = PendingIntent.getBroadcast(
@@ -126,7 +126,7 @@ object CallRinger {
         val n = NotificationCompat.Builder(context, BrahmaApp.CH_CALL)
             .setSmallIcon(R.drawable.ic_stat_brahma)
             .setContentTitle("${s.assistantName} is calling")
-            .setContentText(if (s.dailyVideo) "Your schedule and today's video" else "Your morning briefing")
+            .setContentText(reason?.let { "Problem: $it" } ?: if (s.dailyVideo) "Your schedule and today's video" else "Your morning briefing")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .addPerson(caller)
@@ -141,12 +141,12 @@ object CallRinger {
         try { context.getSystemService(NotificationManager::class.java).notify(NOTIF_ID, n) } catch (_: SecurityException) {}
     }
 
-    private fun postMissed(context: Context) {
+    private fun postMissed(context: Context, reason: String?) {
         val s = Store.settings.value
         val n = NotificationCompat.Builder(context, BrahmaApp.CH_REMINDER)
             .setSmallIcon(R.drawable.ic_stat_brahma)
             .setContentTitle("Missed call from ${s.assistantName}")
-            .setContentText("Tap to call back: schedule${if (s.dailyVideo) " and today's video" else ""}")
+            .setContentText(reason?.let { "Problem: $it. Tap to call back." } ?: "Tap to call back: schedule${if (s.dailyVideo) " and today's video" else ""}")
             .setCategory("missed_call")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(callScreen(context, true, 45))

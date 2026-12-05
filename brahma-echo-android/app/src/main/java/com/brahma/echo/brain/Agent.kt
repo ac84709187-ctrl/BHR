@@ -4,6 +4,7 @@ import android.content.Context
 import com.brahma.echo.BrahmaApp
 import com.brahma.echo.automation.BrahmaAccessibilityService
 import com.brahma.echo.call.CallSession
+import com.brahma.echo.call.ProblemCall
 import com.brahma.echo.data.Store
 import com.brahma.echo.schedule.Briefing
 import com.brahma.echo.voice.Speaker
@@ -57,13 +58,16 @@ object Agent {
                 val reply = run(app, t, history.map { it.role to it.text })
                 Store.addChat("brahma", reply)
                 if (Store.settings.value.speakReplies || CallSession.active.value) Speaker.speak(reply)
+                if (reply.startsWith("I stopped after") && ProblemCall.videoInProgress()) ProblemCall.ring(app, "I got stuck making today's video and stopped")
             } catch (e: CancellationException) {
                 Store.addChat("step", "Stopped.")
             } catch (e: GeminiException) {
                 Store.addChat("error", e.message)
                 if (Store.settings.value.speakReplies || CallSession.active.value) Speaker.speak(e.message)
+                if (ProblemCall.videoInProgress()) ProblemCall.ring(app, "the AI stopped working while making today's video. ${e.message}")
             } catch (e: Exception) {
                 Store.addChat("error", "Something went wrong: ${e.message ?: e.javaClass.simpleName}")
+                if (ProblemCall.videoInProgress()) ProblemCall.ring(app, "an app error stopped today's video: ${e.message ?: e.javaClass.simpleName}")
             } finally {
                 // Only the newest run resets state; an older, cancelled run must not stop the new one's service.
                 if (job === coroutineContext[Job]) {
@@ -174,6 +178,7 @@ Procedure:
 4. REPORT: return_to_call, then reply: it's ready, give the title in one line, and ask "approve, revise, or should I show you?". If they say show me, call show_video.
 5. REVISE: if they ask for changes, go back to Gemini (same chat), ask it to remake the video with their exact changes, then steps 3-4 again; update the plan with save_video_plan if the topic/title changed.
 6. PUBLISH: only when the user's latest words clearly approve: approve_video (Brahma verifies their words), then share_to_youtube. On YouTube's screens tap Next as needed, put the title in the title/caption field and the description+hashtags in the description field if shown, keep it Public unless told otherwise, then tap Upload. Confirm it's uploading, mark_published, and tell the user it's live. The YouTube app has no tags field; the hashtags carry them.
+IF ANYTHING GOES WRONG (Gemini error or limit, video won't generate or download, YouTube refuses, phone locked, anything you can't fix after 2 tries): call call_user with a short plain reason, then end your turn asking what to do. It rings the user's phone if they're not on the call.
 Never publish without approval: YouTube's upload button is locked until approve_video succeeds. Keep videos original; don't copy other creators' work.
 """
     }

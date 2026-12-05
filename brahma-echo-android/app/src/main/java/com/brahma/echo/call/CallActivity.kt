@@ -146,6 +146,8 @@ class CallActivity : ComponentActivity() {
             Speaker.speak("I can't think without an AI key. Please add one in Setup.")
             return
         }
+        // Brahma rang about a problem mid-task: it speaks the reason itself once answered.
+        if (Agent.busy) { awaitingUser = true; return }
         Agent.submit(this, openingPrompt(), hidden = true)
         awaitingUser = true
     }
@@ -153,6 +155,11 @@ class CallActivity : ComponentActivity() {
     private fun openingPrompt(): String {
         val s = Store.settings.value
         val v = Store.todayVideo()
+        val problem = ProblemCall.pendingReason
+        if (problem.isNotBlank()) {
+            ProblemCall.pendingReason = ""
+            return "[CALL STARTED] The user is calling back about a missed call. You had called them because something went wrong: $problem. Explain it in one or two short sentences and ask what to do: try again, change something, or skip it for today."
+        }
         val sb = StringBuilder("[CALL STARTED] The user just answered your call. Greet them by name in one short line, then tell them today's schedule in 2-4 short spoken sentences (events with times, open tasks, reminders).")
         if (s.dailyVideo) {
             when (v.status) {

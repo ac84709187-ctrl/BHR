@@ -104,6 +104,8 @@ object Tools {
             .put(fn("return_to_call", "Bring the call screen back to the front after working in other apps (or notify the user that the video is ready if they hung up)."))
             .put(fn("approve_video", "Record the user's approval to publish today's video. Only call right after the user clearly said approve / post it. Brahma checks their words."))
             .put(fn("share_to_youtube", "After approval: open the YouTube app's upload flow with today's video file. Then fill in title/description on its screens and tap Upload."))
+            .put(fn("call_user", "Ring the user's phone like a call when something goes wrong or you need them (they may not be watching). Speaks the reason when they answer.",
+                obj("reason" to str("Short plain reason, e.g. Gemini says the daily video limit is reached"), required = listOf("reason"))))
             .put(fn("mark_published", "Mark today's video as published after YouTube confirms the upload."))
             .put(fn("forget", "Delete remembered facts and rules containing this text.", obj("text" to str("Text to match"), required = listOf("text"))))
     }
@@ -127,6 +129,7 @@ object Tools {
         "approve_video" -> "Recording your approval"
         "share_to_youtube" -> "Opening YouTube upload"
         "mark_published" -> "Marking video published"
+        "call_user" -> "Calling you: ${args.optString("reason").take(40)}"
         "look_at_screen" -> "Looking at the screen"
         "open_link" -> "Opening link"
         "youtube_search" -> "Searching YouTube for \"${args.optString("query").take(40)}\""
@@ -272,6 +275,12 @@ object Tools {
                 if (!startActivity(context, VideoTools.shareToYouTubeIntent(v))) return err("The YouTube app isn't installed or refused the video.")
                 BrahmaAccessibilityService.instance?.settle(4000) ?: delay(3000)
                 ok("YouTube opened with the video. read_screen and continue: Next, fill title \"${v.title}\" and description, then Upload.")
+            }
+            "call_user" -> {
+                when (com.brahma.echo.call.ProblemCall.ring(context, a.optString("reason"))) {
+                    com.brahma.echo.call.CallRinger.Outcome.ANSWERED -> ok("The user is on the call and heard the reason. Now ask what they want: try again, change something, or skip it today.")
+                    else -> ok("The user didn't answer; a missed-call notification is waiting. Stop here and give a one-line summary.")
+                }
             }
             "mark_published" -> {
                 Store.updateVideo { it.copy(status = "published") }
