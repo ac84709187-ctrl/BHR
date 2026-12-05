@@ -1,0 +1,65 @@
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preReleaseBuild UP-TO-DATE
+> Task :app:mergeReleaseJniLibFolders
+> Task :app:mergeReleaseNativeLibs
+> Task :app:buildKotlinToolingMetadata
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:generateReleaseBuildConfig
+> Task :app:checkReleaseDuplicateClasses
+> Task :app:stripReleaseDebugSymbols
+> Task :app:generateReleaseResValues
+> Task :app:extractReleaseNativeSymbolTables
+> Task :app:checkReleaseAarMetadata
+> Task :app:mapReleaseSourceSetPaths
+> Task :app:mergeReleaseNativeDebugMetadata NO-SOURCE
+> Task :app:generateReleaseResources
+> Task :app:packageReleaseResources
+> Task :app:mergeReleaseResources
+> Task :app:createReleaseCompatibleScreenManifests
+> Task :app:extractDeepLinksRelease
+> Task :app:parseReleaseLocalResources
+> Task :app:processReleaseMainManifest
+> Task :app:processReleaseManifest
+> Task :app:processReleaseManifestForPackage
+> Task :app:javaPreCompileRelease
+> Task :app:desugarReleaseFileDependencies
+> Task :app:mergeReleaseStartupProfile
+> Task :app:processReleaseResources
+> Task :app:mergeExtDexRelease
+> Task :app:mergeReleaseShaders
+> Task :app:mergeReleaseArtProfile
+> Task :app:compileReleaseShaders NO-SOURCE
+> Task :app:generateReleaseAssets UP-TO-DATE
+> Task :app:mergeReleaseAssets
+> Task :app:compressReleaseAssets
+> Task :app:extractReleaseVersionControlInfo
+> Task :app:collectReleaseDependencies
+> Task :app:sdkReleaseDependencyData
+> Task :app:validateSigningRelease
+> Task :app:writeReleaseAppMetadata
+> Task :app:writeReleaseSigningConfigVersions
+> Task :app:optimizeReleaseResources
+> Task :app:compileReleaseKotlin
+e: file:///home/runner/work/BHR/BHR/brahma-echo-android/app/src/main/java/com/brahma/echo/brain/Tools.kt:180:50 Returns are prohibited for functions with an expression body. Use block body '{...}'.
+e: file:///home/runner/work/BHR/BHR/brahma-echo-android/app/src/main/java/com/brahma/echo/brain/Tools.kt:187:76 Returns are prohibited for functions with an expression body. Use block body '{...}'.
+e: file:///home/runner/work/BHR/BHR/brahma-echo-android/app/src/main/java/com/brahma/echo/brain/Tools.kt:188:86 Returns are prohibited for functions with an expression body. Use block body '{...}'.
+e: file:///home/runner/work/BHR/BHR/brahma-echo-android/app/src/main/java/com/brahma/echo/brain/Tools.kt:197:26 Returns are prohibited for functions with an expression body. Use block body '{...}'.
+e: file:///home/runner/work/BHR/BHR/brahma-echo-android/app/src/main/java/com/brahma/echo/brain/Tools.kt:233:65 Returns are prohibited for functions with an expression body. Use block body '{...}'.
+e: file:///home/runner/work/BHR/BHR/brahma-echo-android/app/src/main/java/com/brahma/echo/brain/Tools.kt:251:58 Returns are prohibited for functions with an expression body. Use block body '{...}'.
+e: file:///home/runner/work/BHR/BHR/brahma-echo-android/app/src/main/java/com/brahma/echo/brain/Tools.kt:267:59 Returns are prohibited for functions with an expression body. Use block body '{...}'.
+e: file:///home/runner/work/BHR/BHR/brahma-echo-android/app/src/main/java/com/brahma/echo/schedule/BriefingService.kt:65:73 Argument type mismatch: actual type is 'kotlinx.coroutines.CoroutineScope', but 'android.content.Context' was expected.
+> Task :app:compileReleaseKotlin FAILED
+FAILURE: Build failed with an exception.
+* What went wrong:
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+   > Compilation error. See log for more details
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+* Exception is:
+org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':app:compileReleaseKotlin'.
+	at org.gradle.api.internal.tasks.execution.CatchExceptionTaskExecuter.execute(CatchExceptionTaskExecuter.java:36)
+Caused by: org.gradle.workers.internal.DefaultWorkerExecutor$WorkExecutionException: A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+	at org.gradle.api.internal.tasks.execution.CatchExceptionTaskExecuter.execute(CatchExceptionTaskExecuter.java:36)
+Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilation error. See log for more details
+	at org.jetbrains.kotlin.gradle.tasks.TasksUtilsKt.throwExceptionIfCompilationFailed(tasksUtils.kt:21)
