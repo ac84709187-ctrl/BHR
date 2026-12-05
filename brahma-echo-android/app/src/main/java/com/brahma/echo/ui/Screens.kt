@@ -85,6 +85,9 @@ import com.brahma.echo.automation.BrahmaNotificationListener
 import com.brahma.echo.brain.Agent
 import com.brahma.echo.data.Store
 import com.brahma.echo.data.brainReady
+import com.brahma.echo.data.keyFor
+import com.brahma.echo.data.modelFor
+import com.brahma.echo.brain.Compat
 import com.brahma.echo.schedule.Briefing
 import com.brahma.echo.schedule.DeviceCalendar
 import com.brahma.echo.schedule.Scheduler
@@ -488,8 +491,8 @@ private fun MemoryTab() {
 private fun SetupTab(activity: MainActivity, tick: Int) {
     val s by Store.settings.collectAsState()
     var keyDraft by remember { mutableStateOf(s.apiKey) }
-    var tokenDraft by remember { mutableStateOf(s.puterToken) }
-    var modelDraft by remember { mutableStateOf(s.puterModel) }
+    var tokenDraft by remember(s.provider) { mutableStateOf(s.keyFor(s.provider)) }
+    var modelDraft by remember(s.provider) { mutableStateOf(s.models[s.provider].orEmpty()) }
     var nameDraft by remember { mutableStateOf(s.assistantName) }
     var confirmClear by remember { mutableStateOf(false) }
     var confirmErase by remember { mutableStateOf(false) }
@@ -523,17 +526,23 @@ private fun SetupTab(activity: MainActivity, tick: Int) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Section("1 · Brain") {
             Text("Brahma needs an AI brain. Pick where it comes from:", color = C.InkDim, fontSize = 13.sp)
-            ChipRow(listOf("gemini" to "Google Gemini key", "puter" to "Puter token"), s.provider) { p -> Store.updateSettings { it.copy(provider = p) } }
-            if (s.provider == "puter") {
-                Text("Sign in at puter.com → Dashboard → Account → API token → Create token, then paste it here. Usage comes from your Puter account's AI allowance.", color = C.InkDim, fontSize = 13.sp)
-                Field(tokenDraft, { tokenDraft = it.trim() }, "Paste Puter token", Modifier.fillMaxWidth(), password = true)
+            ChipRow(listOf("gemini" to "Google Gemini") + Compat.PROVIDERS.map { it.id to it.label }, s.provider) { p -> Store.updateSettings { it.copy(provider = p) } }
+            val prov = Compat.provider(s.provider)
+            if (prov != null) {
+                Text(prov.howTo, color = C.InkDim, fontSize = 13.sp)
+                Field(tokenDraft, { tokenDraft = it.trim() }, "Paste ${prov.label} key", Modifier.fillMaxWidth(), password = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GoldButton(if (s.puterToken.isNotBlank() && tokenDraft == s.puterToken) "Saved ✓" else "Save token") { Store.updateSettings { it.copy(puterToken = tokenDraft) } }
-                    GhostButton("Open Puter") { open(Intent(Intent.ACTION_VIEW, Uri.parse("https://puter.com/dashboard#account"))) }
+                    GoldButton(if (s.keyFor(prov.id).isNotBlank() && tokenDraft == s.keyFor(prov.id)) "Saved ✓" else "Save key") {
+                        Store.updateSettings { it.copy(keys = it.keys + (prov.id to tokenDraft)) }
+                    }
+                    GhostButton("Get key") { open(Intent(Intent.ACTION_VIEW, Uri.parse(prov.keyUrl))) }
                 }
                 Text("Model", color = C.InkDim, fontSize = 13.sp)
-                ChipRow(listOf("google/gemini-4-neon" to "Gemini 4 Neon", "google/gemini-3.5-flash" to "Gemini 3.5 Flash (cheaper)", "google/gemini-2.5-flash-lite" to "Gemini 2.5 Flash-Lite (cheapest)"), s.puterModel) { m -> modelDraft = m; Store.updateSettings { it.copy(puterModel = m) } }
-                Field(modelDraft, { v -> modelDraft = v.trim(); if (v.isNotBlank()) Store.updateSettings { it.copy(puterModel = v.trim()) } }, "Or type any Puter model ID", Modifier.fillMaxWidth())
+                ChipRow(prov.models, s.modelFor(prov.id)) { m -> modelDraft = m; Store.updateSettings { it.copy(models = it.models + (prov.id to m)) } }
+                Field(modelDraft, { v ->
+                    modelDraft = v.trim()
+                    Store.updateSettings { it.copy(models = it.models + (prov.id to v.trim())) }
+                }, "Or type any model ID", Modifier.fillMaxWidth())
             } else {
                 Text("Get a Gemini API key at aistudio.google.com/apikey, then paste it here.", color = C.InkDim, fontSize = 13.sp)
                 Field(keyDraft, { keyDraft = it.trim() }, "Paste Gemini API key", Modifier.fillMaxWidth(), password = true)

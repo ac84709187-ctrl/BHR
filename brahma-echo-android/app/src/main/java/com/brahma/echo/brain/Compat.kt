@@ -18,15 +18,54 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+/** An OpenAI-compatible AI service Brahma can think with instead of a Google key. */
+data class Provider(
+    val id: String,
+    val label: String,
+    val url: String,
+    val defaultModel: String,
+    val models: List<Pair<String, String>>,
+    val keyUrl: String,
+    val howTo: String,
+    val searchModel: String? = null,
+)
+
 /**
- * Puter's OpenAI-compatible AI API (api.puter.com), used instead of a Google key.
+ * OpenAI-compatible chat APIs (Mistral, Groq, OpenRouter, Puter).
  * Brahma speaks Gemini's request format internally, so this translates a Gemini
  * generateContent body to an OpenAI chat request and the answer back again.
  */
-object Puter {
-    private const val URL = "https://api.puter.com/puterai/openai/v1/chat/completions"
-    const val DEFAULT_MODEL = "google/gemini-4-neon"
-    const val SEARCH_MODEL = "perplexity/sonar"
+object Compat {
+    val PROVIDERS = listOf(
+        Provider(
+            "mistral", "Mistral (free plan)", "https://api.mistral.ai/v1/chat/completions", "mistral-small-latest",
+            listOf("mistral-small-latest" to "Small (free, fast)", "mistral-medium-latest" to "Medium", "mistral-large-latest" to "Large"),
+            "https://console.mistral.ai/api-keys",
+            "Sign up at console.mistral.ai, choose the free Experiment plan (verify your phone), then API Keys → Create new key. Free-plan requests may be used to train Mistral's models.",
+        ),
+        Provider(
+            "groq", "Groq (free)", "https://api.groq.com/openai/v1/chat/completions", "openai/gpt-oss-120b",
+            listOf("openai/gpt-oss-120b" to "GPT-OSS 120B", "openai/gpt-oss-20b" to "GPT-OSS 20B (faster)", "qwen/qwen3.8-27b" to "Qwen 3.8 27B"),
+            "https://console.groq.com/keys",
+            "Sign in at console.groq.com → API Keys → Create API Key. Free, but about 8K tokens a minute, so long tasks go slowly.",
+        ),
+        Provider(
+            "openrouter", "OpenRouter (free models)", "https://openrouter.ai/api/v1/chat/completions", "openrouter/free",
+            listOf("openrouter/free" to "Auto free model"),
+            "https://openrouter.ai/settings/keys",
+            "Sign in at openrouter.ai → Keys → Create key. Free models allow 50 requests a day (1,000 a day after a one-time 10 dollar top-up).",
+        ),
+        Provider(
+            "puter", "Puter", "https://api.puter.com/puterai/openai/v1/chat/completions", "google/gemini-4-neon",
+            listOf("google/gemini-4-neon" to "Gemini 4 Neon", "google/gemini-3.5-flash" to "Gemini 3.5 Flash (cheaper)", "google/gemini-2.5-flash-lite" to "Gemini 2.5 Flash-Lite (cheapest)"),
+            "https://puter.com/dashboard#account",
+            "Sign in at puter.com → Dashboard → Account → API token → Create token. Uses your Puter account's monthly AI allowance (see Dashboard → Usage).",
+            searchModel = "perplexity/sonar",
+        ),
+    )
+
+    fun provider(id: String): Provider? = PROVIDERS.find { it.id == id }
+
     private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 
     private val http = OkHttpClient.Builder()
@@ -35,20 +74,32 @@ object Puter {
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
 
-    suspend fun generate(token: String, model: String, geminiBody: JSONObject): JSONObject {
-        if (token.isBlank()) throw GeminiException(401, "No Puter token. Add one in Setup → Brain.")
-        val wantsSearch = hasGoogleSearch(geminiBody)
-        val m = model.ifBlank { DEFAULT_MODEL }
-        if (wantsSearch) {
-            // Live web answers come from a search model; if it fails, answer without live search.
-            try {
-                return withRetry { post(token, toOpenAi(geminiBody, SEARCH_MODEL, withTools = false)) }
-            } catch (e: GeminiException) {
-                if (e.code == 401 || e.code == 402) throw e
+    suspend fun generate(providerId: String, key: String, model: String, geminiBody: JSONObject): JSONObject {
+        val p = provider(providerId) ?: throw GeminiException(0, "Unknown AI provider. Pick one in Setup → Brain.")
+        if (key.isBlank()) throw GeminiException(401, "No ${p.label} key. Add one in Setup → Brain.")
+        val m = model.ifBlank { p.defaultModel }
+        if (hasGoogleSearch(geminiBody)) {
+            // Live web answers come from the provider's search model if it has one; otherwise answer from knowledge.
+            if (p.searchModel != null) {
+                try {
+                    return withRetry { post(p, key, toOpenAi(geminiBody, p.searchModel, withTools = false)) }
+                } catch (e: GeminiException) {
+                    if (e.code == 401 || e.code == 402) throw e
+                }
             }
-            return withRetry { post(token, toOpenAi(geminiBody, m, withTools = false)) }
+            val noted = JSONObject(geminiBody.toString())
+            return withRetry { post(p, key, toOpenAi(noted, m, withTools = false)) }.also { addNote(it) }
         }
-        return withRetry { post(token, toOpenAi(geminiBody, m, withTools = true)) }
+        return withRetry { post(p, key, toOpenAi(geminiBody, m, withTools = true)) }
+    }
+
+    /** Marks answers that came without live web search so Brahma doesn't present them as current. */
+    private fun addNote(resp: JSONObject) {
+        runCatching {
+            val parts = resp.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+            val p0 = parts.getJSONObject(0)
+            p0.put("text", "(No live web search with this AI provider; answer from the model's own knowledge, may be out of date.)\n" + p0.optString("text"))
+        }
     }
 
     private suspend fun withRetry(block: suspend () -> JSONObject): JSONObject {
@@ -57,8 +108,9 @@ object Puter {
             try { return block() } catch (e: GeminiException) {
                 last = e
                 val transient = e.code == 429 || e.code == 500 || e.code == 502 || e.code == 503 || e.code == 504 || e.code == -1
-                if (!transient) throw e
-                delay(1500L * (attempt + 1))
+                if (!transient || attempt == 2) throw e
+                // Per-minute token limits (Groq, Mistral) reset within a minute.
+                delay(if (e.code == 429) 20_000L * (attempt + 1) else 1500L * (attempt + 1))
             }
         }
         throw last ?: GeminiException(-1, "Puter did not answer")
@@ -208,38 +260,47 @@ object Puter {
 
     // ---------- HTTP ----------
 
-    private suspend fun post(token: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+    private suspend fun post(p: Provider, token: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
         val req = Request.Builder()
-            .url(URL)
+            .url(p.url)
             .header("Authorization", "Bearer $token")
+            .header("HTTP-Referer", "https://github.com/ac84709187-ctrl/BHR")
+            .header("X-Title", "Brahma Echo")
             .post(body.toString().toRequestBody(JSON_TYPE))
             .build()
         val resp = try { http.newCall(req).await() } catch (e: IOException) {
-            throw GeminiException(-1, "No internet connection or Puter unreachable")
+            throw GeminiException(-1, "No internet connection or ${p.label} unreachable")
         }
         resp.use { r ->
             val text = r.body?.string().orEmpty()
-            if (!r.isSuccessful) throw GeminiException(r.code, friendlyError(r.code, text))
-            val json = runCatching { JSONObject(text) }.getOrElse { throw GeminiException(0, "Puter sent an unreadable answer.") }
-            json.optJSONObject("error")?.let { throw GeminiException(0, friendlyError(0, text)) }
+            if (!r.isSuccessful) throw GeminiException(r.code, friendlyError(p, r.code, text))
+            val json = runCatching { JSONObject(text) }.getOrElse { throw GeminiException(0, "${p.label} sent an unreadable answer.") }
+            if (json.opt("error") != null) throw GeminiException(0, friendlyError(p, 0, text))
             toGemini(json)
         }
     }
 
-    private fun friendlyError(code: Int, body: String): String {
+    private fun friendlyError(p: Provider, code: Int, body: String): String {
         val msg = runCatching {
             val o = JSONObject(body)
-            o.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() } ?: o.optString("message").ifBlank { body.take(200) }
-        }.getOrDefault(body.take(200))
+            val e = o.opt("error")
+            when (e) {
+                is JSONObject -> e.optString("message")
+                is String -> e
+                else -> null
+            }?.takeIf { it.isNotBlank() } ?: o.optString("message").ifBlank { o.optString("detail").ifBlank { body.take(200) } }
+        }.getOrDefault(body.take(200)).take(220)
         val low = msg.lowercase()
-        return when {
-            code == 401 || code == 403 || low.contains("token") && low.contains("invalid") -> "Your Puter token was refused. Make a new one at puter.com/dashboard and paste it in Setup."
-            code == 402 || low.contains("insufficient") || low.contains("funds") || low.contains("allowance") || low.contains("credit") ->
-                "Your Puter AI allowance is used up. Top up your Puter account or pick a cheaper model in Setup."
-            code == 429 -> "Puter is rate-limiting right now. Try again in a minute."
-            code == 404 || low.contains("model") && low.contains("not") -> "Puter doesn't recognise that model name. Check it in Setup → Brain."
-            else -> "Puter error ${if (code > 0) "$code: " else ""}$msg"
+        val what = when {
+            code == 401 || code == 403 -> "${p.label} refused your key. Make a new one and paste it in Setup → Brain."
+            code == 402 || low.contains("insufficient") || low.contains("funds") || low.contains("allowance") ->
+                "${p.label}: your free allowance is used up. Switch to another free AI in Setup → Brain."
+            code == 429 -> "${p.label} limit reached (too many requests or tokens). Wait a bit, or switch AI in Setup → Brain."
+            code == 404 -> "${p.label} doesn't recognise that model name. Check it in Setup → Brain."
+            else -> "${p.label} error${if (code > 0) " $code" else ""}."
         }
+        // Always include the provider's own words so the real cause is visible.
+        return if (msg.isNotBlank()) "$what (They said: $msg)" else what
     }
 
     private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->

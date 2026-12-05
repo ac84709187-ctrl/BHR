@@ -1,5 +1,7 @@
 package com.brahma.echo.brain
 
+import com.brahma.echo.data.keyFor
+import com.brahma.echo.data.modelFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -35,7 +37,7 @@ object Gemini {
     /** Sends [body] to [model]; on overload/rate limit retries once, then falls back to the lite model. */
     suspend fun generate(apiKey: String, model: String, body: JSONObject): JSONObject {
         val st = com.brahma.echo.data.Store.settings.value
-        if (st.provider == "puter") return Puter.generate(st.puterToken, st.puterModel, body)
+        if (st.provider != "gemini") return Compat.generate(st.provider, st.keyFor(st.provider), st.modelFor(st.provider), body)
         if (apiKey.isBlank()) throw GeminiException(401, "No Gemini API key. Add one in Settings.")
         val models = if (model == FALLBACK_MODEL) listOf(model) else listOf(model, FALLBACK_MODEL)
         var last: GeminiException? = null
@@ -81,11 +83,12 @@ object Gemini {
 
     private fun friendlyError(code: Int, body: String): String {
         val msg = runCatching { JSONObject(body).getJSONObject("error").getString("message") }.getOrDefault(body.take(200))
+        val short = msg.take(200)
         return when (code) {
-            400 -> if (msg.contains("API key", true)) "Your Gemini API key is not valid. Check it in Settings." else "Gemini rejected the request: $msg"
-            401, 403 -> "Your Gemini API key was refused. Check it in Settings."
-            429 -> "Gemini's free limit is used up for now. Wait a minute and try again."
-            else -> "Gemini error $code: $msg"
+            400 -> if (msg.contains("API key", true)) "Your Gemini API key is not valid. Check it in Setup. (Google said: $short)" else "Gemini rejected the request: $short"
+            401, 403 -> "Your Gemini API key was refused. Check it in Setup. (Google said: $short)"
+            429 -> "Gemini's free limit is used up for now. Wait a minute, try Flash-Lite, or switch AI in Setup → Brain. (Google said: $short)"
+            else -> "Gemini error $code: $short"
         }
     }
 

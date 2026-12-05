@@ -49,7 +49,7 @@ object Agent {
             if (AFFIRM.containsMatchIn(t)) ConfirmGate.open() else ConfirmGate.close()
             awaitingConfirm = false
         }
-        val history = Store.chat.value.filter { it.role == "user" || it.role == "brahma" }.takeLast(12)
+        val history = Store.chat.value.filter { it.role == "user" || it.role == "brahma" }.takeLast(8)
         if (!hidden) Store.addChat("user", t)
         AgentService.start(app)
         val newJob = BrahmaApp.scope.launch(start = CoroutineStart.LAZY) {
@@ -102,6 +102,7 @@ object Agent {
         } else contents.add(Gemini.userContent(userText))
 
         val screenResponses = ArrayList<JSONObject>()
+        val toolTurns = ArrayList<JSONArray>()
         repeat(MAX_STEPS) {
             phase.value = Phase.THINKING
             status.value = "Thinking…"
@@ -139,8 +140,19 @@ object Agent {
                 responses.put(JSONObject().put("functionResponse", JSONObject().put("name", name).put("response", result)))
             }
             contents.add(JSONObject().put("role", "user").put("parts", responses))
+            // Keep requests small (fewer tokens = free limits last longer): shorten tool results older than 6 turns.
+            toolTurns.add(responses)
+            if (toolTurns.size > 6) shrink(toolTurns[toolTurns.size - 7])
         }
         return "I stopped after $MAX_STEPS steps without finishing. Tell me how you'd like me to continue."
+    }
+
+    private fun shrink(responses: JSONArray) {
+        for (i in 0 until responses.length()) {
+            val fr = responses.optJSONObject(i)?.optJSONObject("functionResponse") ?: continue
+            val txt = fr.optJSONObject("response")?.toString().orEmpty()
+            if (txt.length > 240) fr.put("response", JSONObject().put("result", txt.take(200) + "…(older, shortened)"))
+        }
     }
 
     private fun videoSection(): String {

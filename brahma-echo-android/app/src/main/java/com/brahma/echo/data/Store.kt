@@ -20,8 +20,8 @@ data class ChatMsg(val id: String, val role: String, val text: String, val at: L
 data class Settings(
     val apiKey: String = "",
     val provider: String = "gemini", // gemini (Google key) | puter (Puter token)
-    val puterToken: String = "",
-    val puterModel: String = "google/gemini-4-neon",
+    val keys: Map<String, String> = emptyMap(),   // provider id → API key/token (non-Google brains)
+    val models: Map<String, String> = emptyMap(), // provider id → chosen model
     val model: String = "gemini-2.5-flash",
     val assistantName: String = "Brahma Echo",
     val ownerName: String = "",
@@ -61,7 +61,12 @@ data class VideoJob(
 )
 
 /** True when Brahma has a working brain configured (Google key or Puter token). */
-val Settings.brainReady: Boolean get() = if (provider == "puter") puterToken.isNotBlank() else apiKey.isNotBlank()
+val Settings.brainReady: Boolean get() = if (provider == "gemini") apiKey.isNotBlank() else keyFor(provider).isNotBlank()
+
+fun Settings.keyFor(id: String): String = keys[id].orEmpty()
+
+fun Settings.modelFor(id: String): String =
+    models[id]?.takeIf { it.isNotBlank() } ?: com.brahma.echo.brain.Compat.provider(id)?.defaultModel.orEmpty()
 
 fun newId(): String = UUID.randomUUID().toString().substring(0, 8)
 
@@ -112,8 +117,12 @@ object Store {
         return Settings(
             apiKey = o.optString("apiKey", d.apiKey),
             provider = o.optString("provider", d.provider),
-            puterToken = o.optString("puterToken", d.puterToken),
-            puterModel = o.optString("puterModel", d.puterModel).ifBlank { d.puterModel },
+            keys = readMap(o.optJSONObject("keys")).let { m ->
+                // v1.0.4 stored the Puter token separately
+                val old = o.optString("puterToken")
+                if (old.isNotBlank() && m["puter"].isNullOrBlank()) m + ("puter" to old) else m
+            },
+            models = readMap(o.optJSONObject("models")),
             model = o.optString("model", d.model),
             assistantName = o.optString("assistantName", d.assistantName).ifBlank { d.assistantName },
             ownerName = o.optString("ownerName", d.ownerName),
@@ -143,7 +152,7 @@ object Store {
         val s = change(old)
         settings.value = s
         val o = JSONObject()
-            .put("apiKey", s.apiKey).put("provider", s.provider).put("puterToken", s.puterToken).put("puterModel", s.puterModel).put("model", s.model).put("assistantName", s.assistantName)
+            .put("apiKey", s.apiKey).put("provider", s.provider).put("keys", JSONObject(s.keys)).put("models", JSONObject(s.models)).put("model", s.model).put("assistantName", s.assistantName)
             .put("ownerName", s.ownerName).put("ownerRole", s.ownerRole).put("city", s.city)
             .put("mode", s.mode).put("custom", s.custom)
             .put("morningMinutes", s.morningMinutes).put("eveningMinutes", s.eveningMinutes)
@@ -156,6 +165,13 @@ object Store {
         if (old.morningMinutes != s.morningMinutes || old.eveningMinutes != s.eveningMinutes ||
             old.morningOn != s.morningOn || old.eveningOn != s.eveningOn
         ) onScheduleChanged?.invoke()
+    }
+
+    private fun readMap(o: JSONObject?): Map<String, String> {
+        if (o == null) return emptyMap()
+        val m = HashMap<String, String>()
+        for (k in o.keys()) m[k] = o.optString(k)
+        return m
     }
 
     // ---------- generic list persistence ----------
