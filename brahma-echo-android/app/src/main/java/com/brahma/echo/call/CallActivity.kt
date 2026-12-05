@@ -47,6 +47,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.brahma.echo.brain.Agent
 import com.brahma.echo.data.Store
+import com.brahma.echo.data.brainReady
 import com.brahma.echo.ui.BrahmaTheme
 import com.brahma.echo.ui.C
 import com.brahma.echo.ui.Orb
@@ -140,9 +141,9 @@ class CallActivity : ComponentActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
-        if (Store.settings.value.apiKey.isBlank()) {
-            note.value = "Add your Gemini API key in Brahma's Setup first."
-            Speaker.speak("I can't think without my Gemini key. Please add it in Setup.")
+        if (!Store.settings.value.brainReady) {
+            note.value = "Add your AI key (Gemini or Puter) in Brahma's Setup first."
+            Speaker.speak("I can't think without an AI key. Please add one in Setup.")
             return
         }
         Agent.submit(this, openingPrompt(), hidden = true)

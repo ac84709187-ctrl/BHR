@@ -34,6 +34,8 @@ object Gemini {
 
     /** Sends [body] to [model]; on overload/rate limit retries once, then falls back to the lite model. */
     suspend fun generate(apiKey: String, model: String, body: JSONObject): JSONObject {
+        val st = com.brahma.echo.data.Store.settings.value
+        if (st.provider == "puter") return Puter.generate(st.puterToken, st.puterModel, body)
         if (apiKey.isBlank()) throw GeminiException(401, "No Gemini API key. Add one in Settings.")
         val models = if (model == FALLBACK_MODEL) listOf(model) else listOf(model, FALLBACK_MODEL)
         var last: GeminiException? = null

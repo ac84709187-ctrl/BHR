@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.core.content.ContextCompat
 import com.brahma.echo.brain.Agent
 import com.brahma.echo.data.Store
+import com.brahma.echo.data.brainReady
 import com.brahma.echo.voice.Listener
 import com.brahma.echo.voice.Speaker
 
@@ -97,9 +98,9 @@ class MainActivity : ComponentActivity() {
 
     fun send(text: String) {
         if (text.isBlank()) return
-        if (Store.settings.value.apiKey.isBlank()) {
+        if (!Store.settings.value.brainReady) {
             Store.addChat("user", text)
-            Store.addChat("error", "Add your free Gemini API key in Setup first, then ask me again.")
+            Store.addChat("error", "Add your AI key (Gemini key or Puter token) in Setup first, then ask me again.")
             return
         }
         Agent.submit(this, text)

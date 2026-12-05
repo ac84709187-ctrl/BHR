@@ -4,6 +4,7 @@ import android.content.Context
 import com.brahma.echo.automation.NotifLog
 import com.brahma.echo.brain.Gemini
 import com.brahma.echo.data.Store
+import com.brahma.echo.data.brainReady
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -83,7 +84,7 @@ object Briefing {
     /** Full AI briefing; falls back to [localSummary] if Gemini isn't available. */
     suspend fun compose(context: Context, morning: Boolean): String {
         val s = Store.settings.value
-        if (s.apiKey.isBlank()) return localSummary(context, morning)
+        if (!s.brainReady) return localSummary(context, morning)
         val facts = Store.facts.value.takeLast(30).joinToString("\n") { "- ${it.fact}" }
         val data = StringBuilder()
         if (morning) {

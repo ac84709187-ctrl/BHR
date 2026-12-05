@@ -84,6 +84,7 @@ import com.brahma.echo.automation.BrahmaAccessibilityService
 import com.brahma.echo.automation.BrahmaNotificationListener
 import com.brahma.echo.brain.Agent
 import com.brahma.echo.data.Store
+import com.brahma.echo.data.brainReady
 import com.brahma.echo.schedule.Briefing
 import com.brahma.echo.schedule.DeviceCalendar
 import com.brahma.echo.schedule.Scheduler
@@ -112,7 +113,7 @@ fun BrahmaScreen(activity: MainActivity) {
         phase == Agent.Phase.EXECUTING -> OrbState.EXECUTING
         phase == Agent.Phase.THINKING -> OrbState.THINKING
         speaking -> OrbState.SPEAKING
-        settings.apiKey.isBlank() -> OrbState.OFFLINE
+        !settings.brainReady -> OrbState.OFFLINE
         else -> OrbState.IDLE
     }
     val orbHeight by animateDpAsState(if (tab == Tab.ECHO) 230.dp else 84.dp, label = "orbH")
@@ -180,7 +181,7 @@ private fun EchoTab(activity: MainActivity, onSetup: () -> Unit) {
     val partial by activity.listener.partial.collectAsState()
     val status by Agent.status.collectAsState()
     val state = rememberLazyListState()
-    val needsSetup = settings.apiKey.isBlank() || !BrahmaAccessibilityService.isEnabled(activity)
+    val needsSetup = !settings.brainReady || !BrahmaAccessibilityService.isEnabled(activity)
 
     LaunchedEffect(chat.size, partial, status) {
         val count = state.layoutInfo.totalItemsCount
@@ -195,7 +196,7 @@ private fun EchoTab(activity: MainActivity, onSetup: () -> Unit) {
             ) {
                 Text("Finish setup", color = C.GoldHot, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (settings.apiKey.isBlank()) "Add your free Gemini key and turn on phone control so I can work."
+                    if (!settings.brainReady) "Add your AI key (Gemini or Puter) and turn on phone control so I can work."
                     else "Turn on phone control so I can operate apps for you.",
                     color = C.InkDim, fontSize = 13.sp
                 )
@@ -487,6 +488,8 @@ private fun MemoryTab() {
 private fun SetupTab(activity: MainActivity, tick: Int) {
     val s by Store.settings.collectAsState()
     var keyDraft by remember { mutableStateOf(s.apiKey) }
+    var tokenDraft by remember { mutableStateOf(s.puterToken) }
+    var modelDraft by remember { mutableStateOf(s.puterModel) }
     var nameDraft by remember { mutableStateOf(s.assistantName) }
     var confirmClear by remember { mutableStateOf(false) }
     var confirmErase by remember { mutableStateOf(false) }
@@ -519,14 +522,28 @@ private fun SetupTab(activity: MainActivity, tick: Int) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Section("1 · Brain") {
-            Text("Brahma thinks with Google Gemini. Get a free API key at aistudio.google.com/apikey, then paste it here.", color = C.InkDim, fontSize = 13.sp)
-            Field(keyDraft, { keyDraft = it.trim() }, "Paste Gemini API key", Modifier.fillMaxWidth(), password = true)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GoldButton(if (s.apiKey.isNotBlank() && keyDraft == s.apiKey) "Saved ✓" else "Save key") { Store.updateSettings { it.copy(apiKey = keyDraft) } }
-                GhostButton("Get free key") { open(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))) }
+            Text("Brahma needs an AI brain. Pick where it comes from:", color = C.InkDim, fontSize = 13.sp)
+            ChipRow(listOf("gemini" to "Google Gemini key", "puter" to "Puter token"), s.provider) { p -> Store.updateSettings { it.copy(provider = p) } }
+            if (s.provider == "puter") {
+                Text("Sign in at puter.com → Dashboard → Account → API token → Create token, then paste it here. Usage comes from your Puter account's AI allowance.", color = C.InkDim, fontSize = 13.sp)
+                Field(tokenDraft, { tokenDraft = it.trim() }, "Paste Puter token", Modifier.fillMaxWidth(), password = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GoldButton(if (s.puterToken.isNotBlank() && tokenDraft == s.puterToken) "Saved ✓" else "Save token") { Store.updateSettings { it.copy(puterToken = tokenDraft) } }
+                    GhostButton("Open Puter") { open(Intent(Intent.ACTION_VIEW, Uri.parse("https://puter.com/dashboard#account"))) }
+                }
+                Text("Model", color = C.InkDim, fontSize = 13.sp)
+                ChipRow(listOf("google/gemini-4-neon" to "Gemini 4 Neon", "google/gemini-3.5-flash" to "Gemini 3.5 Flash (cheaper)", "google/gemini-2.5-flash-lite" to "Gemini 2.5 Flash-Lite (cheapest)"), s.puterModel) { m -> modelDraft = m; Store.updateSettings { it.copy(puterModel = m) } }
+                Field(modelDraft, { v -> modelDraft = v.trim(); if (v.isNotBlank()) Store.updateSettings { it.copy(puterModel = v.trim()) } }, "Or type any Puter model ID", Modifier.fillMaxWidth())
+            } else {
+                Text("Get a Gemini API key at aistudio.google.com/apikey, then paste it here.", color = C.InkDim, fontSize = 13.sp)
+                Field(keyDraft, { keyDraft = it.trim() }, "Paste Gemini API key", Modifier.fillMaxWidth(), password = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GoldButton(if (s.apiKey.isNotBlank() && keyDraft == s.apiKey) "Saved ✓" else "Save key") { Store.updateSettings { it.copy(apiKey = keyDraft) } }
+                    GhostButton("Get key") { open(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))) }
+                }
+                Text("Model", color = C.InkDim, fontSize = 13.sp)
+                ChipRow(listOf("gemini-2.5-flash" to "Flash (smart)", "gemini-2.5-flash-lite" to "Flash-Lite (fast)", "gemini-2.5-pro" to "Pro (deep)"), s.model) { m -> Store.updateSettings { it.copy(model = m) } }
             }
-            Text("Model", color = C.InkDim, fontSize = 13.sp)
-            ChipRow(listOf("gemini-2.5-flash" to "Flash (smart)", "gemini-2.5-flash-lite" to "Flash-Lite (fast)", "gemini-2.5-pro" to "Pro (deep)"), s.model) { m -> Store.updateSettings { it.copy(model = m) } }
         }
 
         Section("2 · Permissions") {

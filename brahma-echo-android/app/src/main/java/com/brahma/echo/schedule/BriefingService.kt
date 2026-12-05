@@ -11,6 +11,7 @@ import com.brahma.echo.R
 import com.brahma.echo.call.CallRinger
 import com.brahma.echo.call.CallSession
 import com.brahma.echo.data.Store
+import com.brahma.echo.data.brainReady
 import com.brahma.echo.voice.Speaker
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -62,7 +63,7 @@ class BriefingService : Service() {
         val s = Store.settings.value
         val who = if (s.ownerName.isNotBlank()) s.ownerName + ", " else ""
         when (kind) {
-            Scheduler.ACTION_MORNING, ACTION_CALL_NOW -> if (kind == ACTION_CALL_NOW || (s.morningCall && s.apiKey.isNotBlank())) {
+            Scheduler.ACTION_MORNING, ACTION_CALL_NOW -> if (kind == ACTION_CALL_NOW || (s.morningCall && s.brainReady)) {
                 // Brahma calls: ring until answered; the call screen takes over the conversation.
                 if (!CallSession.active.value) CallRinger.ring(this@BriefingService)
             } else {

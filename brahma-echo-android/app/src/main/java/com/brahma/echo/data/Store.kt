@@ -19,6 +19,9 @@ data class ChatMsg(val id: String, val role: String, val text: String, val at: L
 
 data class Settings(
     val apiKey: String = "",
+    val provider: String = "gemini", // gemini (Google key) | puter (Puter token)
+    val puterToken: String = "",
+    val puterModel: String = "google/gemini-4-neon",
     val model: String = "gemini-2.5-flash",
     val assistantName: String = "Brahma Echo",
     val ownerName: String = "",
@@ -56,6 +59,9 @@ data class VideoJob(
     val approvedAt: Long = 0,
     val revisions: Int = 0,
 )
+
+/** True when Brahma has a working brain configured (Google key or Puter token). */
+val Settings.brainReady: Boolean get() = if (provider == "puter") puterToken.isNotBlank() else apiKey.isNotBlank()
 
 fun newId(): String = UUID.randomUUID().toString().substring(0, 8)
 
@@ -105,6 +111,9 @@ object Store {
         val d = Settings()
         return Settings(
             apiKey = o.optString("apiKey", d.apiKey),
+            provider = o.optString("provider", d.provider),
+            puterToken = o.optString("puterToken", d.puterToken),
+            puterModel = o.optString("puterModel", d.puterModel).ifBlank { d.puterModel },
             model = o.optString("model", d.model),
             assistantName = o.optString("assistantName", d.assistantName).ifBlank { d.assistantName },
             ownerName = o.optString("ownerName", d.ownerName),
@@ -134,7 +143,7 @@ object Store {
         val s = change(old)
         settings.value = s
         val o = JSONObject()
-            .put("apiKey", s.apiKey).put("model", s.model).put("assistantName", s.assistantName)
+            .put("apiKey", s.apiKey).put("provider", s.provider).put("puterToken", s.puterToken).put("puterModel", s.puterModel).put("model", s.model).put("assistantName", s.assistantName)
             .put("ownerName", s.ownerName).put("ownerRole", s.ownerRole).put("city", s.city)
             .put("mode", s.mode).put("custom", s.custom)
             .put("morningMinutes", s.morningMinutes).put("eveningMinutes", s.eveningMinutes)
