@@ -22,7 +22,7 @@ data class Settings(
     val provider: String = "gemini", // gemini (Google key) | puter (Puter token)
     val keys: Map<String, String> = emptyMap(),   // provider id → API key/token (non-Google brains)
     val models: Map<String, String> = emptyMap(), // provider id → chosen model
-    val model: String = "gemini-2.5-flash",
+    val model: String = "gemini-3.5-flash-lite",
     val assistantName: String = "Brahma Echo",
     val ownerName: String = "",
     val ownerRole: String = "",

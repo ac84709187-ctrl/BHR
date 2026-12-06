@@ -25,7 +25,9 @@ class GeminiException(val code: Int, override val message: String) : Exception(m
 /** Minimal Gemini REST client (generateContent) with retry and model fallback, like the desktop app. */
 object Gemini {
     private const val BASE = "https://generativelanguage.googleapis.com/v1beta/models/"
-    const val FALLBACK_MODEL = "gemini-2.5-flash-lite"
+    const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
+    private val CHAIN = listOf("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite")
+    @Volatile private var working: String? = null
     private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 
     private val http = OkHttpClient.Builder()
@@ -39,14 +41,16 @@ object Gemini {
         val st = com.brahma.echo.data.Store.settings.value
         if (st.provider != "gemini") return Compat.generate(st.provider, st.keyFor(st.provider), st.modelFor(st.provider), body)
         if (apiKey.isBlank()) throw GeminiException(401, "No Gemini API key. Add one in Settings.")
-        val models = if (model == FALLBACK_MODEL) listOf(model) else listOf(model, FALLBACK_MODEL)
+        // Chosen model first, then the last one that worked, then the rest. Retired models (404) are skipped.
+        val models = (listOf(model, working) + CHAIN).filterNotNull().filter { it.isNotBlank() }.distinct()
         var last: GeminiException? = null
         for (m in models) {
             for (attempt in 0..1) {
                 try {
-                    return post(apiKey, m, body)
+                    return post(apiKey, m, body).also { working = m }
                 } catch (e: GeminiException) {
                     last = e
+                    if (e.code == 404 || e.message.contains("no longer available", true)) break // try the next model
                     val transient = e.code == 429 || e.code == 500 || e.code == 503 || e.code == 504 || e.code == -1
                     if (!transient) throw e
                     delay(if (attempt == 0) 1500L else 3000L)
