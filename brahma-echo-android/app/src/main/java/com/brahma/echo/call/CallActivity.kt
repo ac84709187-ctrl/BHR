@@ -61,6 +61,8 @@ import kotlinx.coroutines.launch
 /** Shared state of the current call with Brahma (survives the call screen going to the background). */
 object CallSession {
     val active = MutableStateFlow(false)
+    /** Why Brahma is calling: "morning" (schedule + video) or "ready" (a finished video to approve). */
+    @Volatile var purpose: String = "morning"
 }
 
 /**
@@ -147,7 +149,22 @@ class CallActivity : ComponentActivity() {
             return
         }
         // Brahma rang about a problem mid-task: it speaks the reason itself once answered.
-        if (Agent.busy) { awaitingUser = true; return }
+        if (Agent.busy) {
+            // Brahma's agent rang (call_user); it explains the reason itself in its reply.
+            ProblemCall.pendingReason = ""
+            awaitingUser = true
+            return
+        }
+        val problem = ProblemCall.pendingReason
+        if (problem.isNotBlank()) {
+            // A background job failed: say why without needing the AI (it might be the broken part).
+            ProblemCall.pendingReason = ""
+            val line = "Sorry to call. Something went wrong: $problem. Tell me what to do: try again, change something, or skip it for today."
+            Store.addChat("brahma", line)
+            Speaker.speak(line)
+            awaitingUser = true
+            return
+        }
         Agent.submit(this, openingPrompt(), hidden = true)
         awaitingUser = true
     }
@@ -160,12 +177,22 @@ class CallActivity : ComponentActivity() {
             ProblemCall.pendingReason = ""
             return "[CALL STARTED] The user is calling back about a missed call. You had called them because something went wrong: $problem. Explain it in one or two short sentences and ask what to do: try again, change something, or skip it for today."
         }
+        val purpose = CallSession.purpose
+        CallSession.purpose = "morning"
+        val pitch = "Pitch today's video in 2 short sentences: topic, then the title. Ask: approve, change something, or should I show you?"
+        if (purpose == "ready" && v.status == "ready") return "[CALL STARTED] You called the user because today's video is ready. $pitch"
         val sb = StringBuilder("[CALL STARTED] The user just answered your call. Greet them by name in one short line, then tell them today's schedule in 2-4 short spoken sentences (events with times, open tasks, reminders).")
         if (s.dailyVideo) {
+            val up = java.time.Instant.ofEpochMilli(v.uploadAt).atZone(java.time.ZoneId.systemDefault()).toLocalTime().withSecond(0).withNano(0)
             when (v.status) {
-                "published" -> sb.append(" Today's video is already published; mention it in one line and ask if they need anything else.")
-                "ready", "approved" -> sb.append(" Today's video is already made (topic: ${v.topic}). Pitch it and ask them to approve, revise, or say 'show me'.")
-                else -> sb.append(" Then start the DAILY VIDEO procedure: pick today's topic, tell them the topic in one line with the say tool, and make the video.")
+                "ready" -> sb.append(" Then: $pitch")
+                "making" -> sb.append(" Then say today's video is still being made in the background and you'll call again when it's ready.")
+                "failed" -> sb.append(" Then say today's video failed because: ${v.error}. Ask if you should try again (remake_video) or skip today.")
+                "approved" -> sb.append(" Then say today's approved video uploads at $up.")
+                "uploading" -> sb.append(" Then say today's video is uploading now.")
+                "uploaded" -> sb.append(" Then remind them today's video is on YouTube as private; they tap the notification to make it Public.")
+                "published" -> sb.append(" Then say today's video is already done.")
+                else -> sb.append(" Then say you're starting today's video in the background now, call remake_video with empty notes, and say you'll call when it's ready.")
             }
         } else sb.append(" Then ask if there's anything they need.")
         return sb.toString()

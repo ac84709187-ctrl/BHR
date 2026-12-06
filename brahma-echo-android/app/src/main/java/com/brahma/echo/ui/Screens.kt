@@ -491,6 +491,7 @@ private fun MemoryTab() {
 private fun SetupTab(activity: MainActivity, tick: Int) {
     val s by Store.settings.collectAsState()
     var keyDraft by remember { mutableStateOf(s.apiKey) }
+    var elevenDraft by remember { mutableStateOf(s.elevenKey) }
     var tokenDraft by remember(s.provider) { mutableStateOf(s.keyFor(s.provider)) }
     var modelDraft by remember(s.provider) { mutableStateOf(s.models[s.provider].orEmpty()) }
     var nameDraft by remember { mutableStateOf(s.assistantName) }
@@ -576,9 +577,6 @@ private fun SetupTab(activity: MainActivity, tick: Int) {
             if (Build.VERSION.SDK_INT >= 34) SetupRow("Ring like a call", "Full-screen call even when the phone is locked", fullScreen) {
                 open(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + ctx.packageName)))
             }
-            SetupRow("Photos and videos", "So Brahma can find the video Gemini downloads (choose Allow all)", videos) {
-                activity.requestPermission(com.brahma.echo.video.VideoTools.readPermission())
-            }
             SetupRow("Calendar", "Include your Google Calendar in briefings (optional)", cal) { activity.requestPermission(Manifest.permission.READ_CALENDAR) }
             SetupRow("Default assistant", "Long-press home/power opens Brahma: Digital assistant app → Brahma Echo", assistant) {
                 open(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
@@ -606,27 +604,38 @@ private fun SetupTab(activity: MainActivity, tick: Int) {
         }
 
         Section("5 · Daily YouTube video") {
-            ToggleRow("Make a video every day", "On the morning call Brahma picks a topic, has your Gemini Gem make the video, and posts it only after you approve", s.dailyVideo) { v ->
+            ToggleRow("Make a Short every day", "In the background: AI script, ElevenLabs voice, pictures and captions. Brahma calls you to approve, then uploads at your time", s.dailyVideo) { v ->
                 Store.updateSettings { it.copy(dailyVideo = v, morningCall = if (v) true else it.morningCall, morningOn = if (v) true else it.morningOn) }
             }
             if (s.dailyVideo) {
-                Field(s.gemName, { v -> Store.updateSettings { it.copy(gemName = v) } }, "Your Gem's exact name in the Gemini app", Modifier.fillMaxWidth())
-                Field(s.channelNiche, { v -> Store.updateSettings { it.copy(channelNiche = v) } }, "Channel niche (e.g. AI stories, space facts)", Modifier.fillMaxWidth())
-                Field(s.videoNotes, { v -> Store.updateSettings { it.copy(videoNotes = v) } }, "Extra notes for every video (optional)", Modifier.fillMaxWidth(), single = false)
+                Field(s.channelNiche, { v -> Store.updateSettings { it.copy(channelNiche = v) } }, "Channel niche (e.g. scary true stories, space facts)", Modifier.fillMaxWidth())
+                Field(s.videoNotes, { v -> Store.updateSettings { it.copy(videoNotes = v) } }, "Style rules: paste your Gem's instructions here (language, tone, format)", Modifier.fillMaxWidth(), single = false)
+                Text("ElevenLabs voice", color = C.InkDim, fontSize = 13.sp)
+                Field(elevenDraft, { elevenDraft = it.trim() }, "Paste ElevenLabs API key", Modifier.fillMaxWidth(), password = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GoldButton(if (s.elevenKey.isNotBlank() && elevenDraft == s.elevenKey) "Saved ✓" else "Save key") { Store.updateSettings { it.copy(elevenKey = elevenDraft) } }
+                    GhostButton("Get key") { open(Intent(Intent.ACTION_VIEW, Uri.parse("https://elevenlabs.io/app/settings/api-keys"))) }
+                }
+                Field(s.voiceId, { v -> Store.updateSettings { it.copy(voiceId = v.trim()) } }, "Voice ID (default: James, husky)", Modifier.fillMaxWidth())
+                TimeRow("Upload time", s.uploadMinutes, true, {}, { m -> Store.updateSettings { it.copy(uploadMinutes = m) } })
+                SetupRow("YouTube channel", "Connect once so Brahma can upload in the background (needs the Google Cloud steps)", s.youtubeLinked) { activity.connectYouTube() }
                 val v = video?.takeIf { it.date == java.time.LocalDate.now().toString() }
                 Text(
-                    if (v == null) "Today's video: not started" else "Today's video: ${v.status}" + (if (v.title.isNotBlank()) " · ${v.title}" else ""),
+                    if (v == null) "Today's video: not started" else "Today's video: ${v.status}" + (if (v.title.isNotBlank()) " · ${v.title}" else "") + (if (v.error.isNotBlank()) "\nProblem: ${v.error}" else ""),
                     color = C.InkDim, fontSize = 13.sp
                 )
-                Text(
-                    "Needs: Phone control, Photos and videos, Ring like a call, and the YouTube and Gemini apps signed in. Your phone must be unlocked while Brahma works, so answer the call and unlock.",
-                    color = C.InkFaint, fontSize = 12.sp
-                )
+                if (v?.uri?.isNotBlank() == true) GhostButton("▶ Watch today's video") {
+                    open(com.brahma.echo.video.VideoTools.viewIntent(v.uri))
+                }
+                Text("Brahma starts making it 40 minutes before your morning call. Nothing happens on your screen.", color = C.InkFaint, fontSize = 12.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GoldButton("Call me now") { com.brahma.echo.schedule.BriefingService.callNow(ctx) }
-                if (s.dailyVideo) GhostButton("Restart today's video") {
-                    Store.updateVideo { com.brahma.echo.data.VideoJob(it.date) }
+                if (s.dailyVideo) GhostButton("Make video now") {
+                    if (!com.brahma.echo.studio.StudioRunner.isBusy) {
+                        Store.updateVideo { com.brahma.echo.data.VideoJob(it.date) }
+                        com.brahma.echo.studio.StudioRunner.start(ctx, com.brahma.echo.studio.StudioRunner.KIND_MAKE)
+                    }
                 }
             }
         }

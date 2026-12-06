@@ -3,9 +3,6 @@ package com.brahma.echo.call
 import android.content.Context
 import com.brahma.echo.automation.BrahmaAccessibilityService
 import com.brahma.echo.data.Store
-import com.brahma.echo.voice.Speaker
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** "If anything goes wrong, call me": rings the user and tells them what broke. */
 object ProblemCall {
@@ -22,17 +19,9 @@ object ProblemCall {
             bringCallToFront(context)
             return CallRinger.Outcome.ANSWERED
         }
+        // The call screen speaks the reason when answered (or on the call-back if missed).
         pendingReason = r
-        val outcome = CallRinger.ring(context, reason = r)
-        if (outcome == CallRinger.Outcome.ANSWERED) {
-            pendingReason = ""
-            val line = "Sorry to call. Something went wrong: $r. Tell me what to do: try again, change something, or skip it for today."
-            Store.addChat("brahma", line)
-            val done = CompletableDeferred<Unit>()
-            Speaker.speak(line) { done.complete(Unit) }
-            withTimeoutOrNull(60_000) { done.await() }
-        }
-        return outcome
+        return CallRinger.ring(context, reason = r)
     }
 
     fun bringCallToFront(context: Context) {

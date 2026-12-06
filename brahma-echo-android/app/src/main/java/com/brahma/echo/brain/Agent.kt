@@ -4,7 +4,6 @@ import android.content.Context
 import com.brahma.echo.BrahmaApp
 import com.brahma.echo.automation.BrahmaAccessibilityService
 import com.brahma.echo.call.CallSession
-import com.brahma.echo.call.ProblemCall
 import com.brahma.echo.data.Store
 import com.brahma.echo.schedule.Briefing
 import com.brahma.echo.voice.Speaker
@@ -58,16 +57,13 @@ object Agent {
                 val reply = run(app, t, history.map { it.role to it.text })
                 Store.addChat("brahma", reply)
                 if (Store.settings.value.speakReplies || CallSession.active.value) Speaker.speak(reply)
-                if (reply.startsWith("I stopped after") && ProblemCall.videoInProgress()) ProblemCall.ring(app, "I got stuck making today's video and stopped")
             } catch (e: CancellationException) {
                 Store.addChat("step", "Stopped.")
             } catch (e: GeminiException) {
                 Store.addChat("error", e.message)
                 if (Store.settings.value.speakReplies || CallSession.active.value) Speaker.speak(e.message)
-                if (ProblemCall.videoInProgress()) ProblemCall.ring(app, "the AI stopped working while making today's video. ${e.message}")
             } catch (e: Exception) {
                 Store.addChat("error", "Something went wrong: ${e.message ?: e.javaClass.simpleName}")
-                if (ProblemCall.videoInProgress()) ProblemCall.ring(app, "an app error stopped today's video: ${e.message ?: e.javaClass.simpleName}")
             } finally {
                 // Only the newest run resets state; an older, cancelled run must not stop the new one's service.
                 if (job === coroutineContext[Job]) {
@@ -162,24 +158,18 @@ object Agent {
     private fun videoSection(): String {
         val s = Store.settings.value
         val v = Store.todayVideo()
-        val gem = s.gemName.trim()
+        val upload = java.time.LocalTime.of(s.uploadMinutes / 60, s.uploadMinutes % 60)
         return """
 
-DAILY YOUTUBE VIDEO (the user wants one video made and posted every day, ONLY after they approve it)
-Channel niche: ${s.channelNiche.ifBlank { "not set; pick a broad, evergreen, curiosity-driven topic" }}
-Gemini Gem that makes the video: ${if (gem.isBlank()) "not set (use a normal Gemini chat)" else "\"$gem\""}
-Extra notes for the video: ${s.videoNotes.ifBlank { "none" }}
-Today's job: status=${v.status}; topic=${v.topic.ifBlank { "-" }}; title=${v.title.ifBlank { "-" }}; file=${v.fileName.ifBlank { "none yet" }}; revisions=${v.revisions}
-
-Procedure:
-1. TOPIC: if there's no topic yet, web_search what is trending right now for the niche and choose the single best topic (strong hook, curiosity, search demand, not covered to death). save_video_plan with a title (max 70 chars, hook first), a description (2-4 lines + 3-5 hashtags incl. #shorts) and 10-15 tags. Tell the user the topic in one line with say.
-2. MAKE: open_app Gemini. ${if (gem.isBlank()) "Start a new chat." else "Open the Gem \"$gem\": open the side menu (top-left) and look under Gems, or 'Explore Gems'; scroll if needed. Use read_screen to find it."} Type one message asking it to make today's video about the topic${if (s.videoNotes.isNotBlank()) " (include the extra notes)" else ""} with submit=true. Then wait_for_screen with texts like "Download,Share,video" (max_seconds 300). If Gemini shows a limit, error or question, tell the user exactly what it said.
-3. DOWNLOAD: open/tap the finished video and tap its Download button (or the ⋮ / more menu then Download), wait 5 s, then find_new_video. If no file appears after two tries, skip it: in step 6 use Gemini's Share button and pick YouTube instead.
-4. REPORT: return_to_call, then reply: it's ready, give the title in one line, and ask "approve, revise, or should I show you?". If they say show me, call show_video.
-5. REVISE: if they ask for changes, go back to Gemini (same chat), ask it to remake the video with their exact changes, then steps 3-4 again; update the plan with save_video_plan if the topic/title changed.
-6. PUBLISH: only when the user's latest words clearly approve: approve_video (Brahma verifies their words), then share_to_youtube. On YouTube's screens tap Next as needed, put the title in the title/caption field and the description+hashtags in the description field if shown, keep it Public unless told otherwise, then tap Upload. Confirm it's uploading, mark_published, and tell the user it's live. The YouTube app has no tags field; the hashtags carry them.
-IF ANYTHING GOES WRONG (Gemini error or limit, video won't generate or download, YouTube refuses, phone locked, anything you can't fix after 2 tries): call call_user with a short plain reason, then end your turn asking what to do. It rings the user's phone if they're not on the call.
-Never publish without approval: YouTube's upload button is locked until approve_video succeeds. Keep videos original; don't copy other creators' work.
+DAILY YOUTUBE SHORT: fully automatic, in the BACKGROUND. Never open apps or touch the screen for it; the user is busy (e.g. watching Netflix).
+Brahma's background studio writes the script (AI), records the ElevenLabs voice, makes AI pictures with captions and renders the MP4. After approval it uploads to YouTube at $upload as Private, then the user taps a notification to make it Public.
+Today's job: status=${v.status}; topic=${v.topic.ifBlank { "-" }}; title=${v.title.ifBlank { "-" }}; error=${v.error.ifBlank { "-" }}; revisions=${v.revisions}
+- Pitch a ready video in 2 short sentences (topic, title) and ask: approve, change something, or show you?
+- Approve: only when the user's own latest words clearly approve → approve_video (upload_now=true only if they asked for now). Then tell them the upload time.
+- Changes: remake_video with their exact requested changes, then tell them you'll call when it's ready (6-10 minutes). Never claim it's done before it is.
+- "Show me": show_video. Status questions: video_status.
+- Failed: explain the error simply and offer remake_video or skipping today. If something fails that you can't fix, call_user with a short reason.
+- Never upload without approval.
 """
     }
 

@@ -97,16 +97,14 @@ object Tools {
             .put(fn("remember_fact", "Save a durable fact about the user (name, city, goals, people, preferences).", obj("fact" to str("The fact"), "category" to str("identity, location, project, preference, people or general"), required = listOf("fact"))))
             .put(fn("learn_rule", "Save a standing rule for how Brahma should behave (when the user corrects you or says always/never).", obj("rule" to str("The rule"), required = listOf("rule"))))
             // daily YouTube video
-            .put(fn("save_video_plan", "Save today's video plan: topic, YouTube title, description (with hashtags) and tags.",
-                obj("topic" to str("The topic"), "title" to str("Catchy title, max 70 characters"), "description" to str("2-4 lines plus 3-5 hashtags"), "tags" to str("10-15 comma-separated tags"), required = listOf("topic", "title"))))
-            .put(fn("find_new_video", "Find the video file just downloaded (e.g. from Gemini) and save it as today's video.", obj("minutes" to int("Look back this many minutes, default 30"))))
-            .put(fn("show_video", "Play today's video for the user."))
-            .put(fn("return_to_call", "Bring the call screen back to the front after working in other apps (or notify the user that the video is ready if they hung up)."))
-            .put(fn("approve_video", "Record the user's approval to publish today's video. Only call right after the user clearly said approve / post it. Brahma checks their words."))
-            .put(fn("share_to_youtube", "After approval: open the YouTube app's upload flow with today's video file. Then fill in title/description on its screens and tap Upload."))
+            .put(fn("video_status", "Today's background video job: status, topic, title, error, upload time."))
+            .put(fn("remake_video", "Make (or remake) today's video in the background: script, ElevenLabs voice, pictures, captions. Takes about 6-10 minutes; Brahma calls the user when it's ready.",
+                obj("notes" to str("The user's exact requested changes; empty for a fresh video"))))
+            .put(fn("approve_video", "Record the user's approval. Only right after they clearly said approve / post it (Brahma checks their words). It then uploads automatically at the set upload time.",
+                obj("upload_now" to bool("True only if the user asked to upload right now"))))
+            .put(fn("show_video", "Play today's video on screen (only when the user asks to see it)."))
             .put(fn("call_user", "Ring the user's phone like a call when something goes wrong or you need them (they may not be watching). Speaks the reason when they answer.",
-                obj("reason" to str("Short plain reason, e.g. Gemini says the daily video limit is reached"), required = listOf("reason"))))
-            .put(fn("mark_published", "Mark today's video as published after YouTube confirms the upload."))
+                obj("reason" to str("Short plain reason"), required = listOf("reason"))))
             .put(fn("forget", "Delete remembered facts and rules containing this text.", obj("text" to str("Text to match"), required = listOf("text"))))
     }
 
@@ -122,13 +120,10 @@ object Tools {
         "wait" -> "Waiting"
         "wait_for_screen" -> "Waiting for: ${args.optString("texts").take(40)}"
         "say" -> "Saying: ${args.optString("text").take(40)}"
-        "save_video_plan" -> "Video plan: ${args.optString("title").take(40)}"
-        "find_new_video" -> "Finding the downloaded video"
         "show_video" -> "Playing today's video"
-        "return_to_call" -> "Back to the call"
         "approve_video" -> "Recording your approval"
-        "share_to_youtube" -> "Opening YouTube upload"
-        "mark_published" -> "Marking video published"
+        "video_status" -> "Checking today's video"
+        "remake_video" -> "Making the video in the background"
         "call_user" -> "Calling you: ${args.optString("reason").take(40)}"
         "look_at_screen" -> "Looking at the screen"
         "open_link" -> "Opening link"
@@ -239,52 +234,37 @@ object Tools {
                 withTimeoutOrNull(45_000) { done.await() }
                 ok("Said it.")
             }
-            "save_video_plan" -> {
-                val v = VideoTools.savePlan(a.optString("topic"), a.optString("title"), a.optString("description"), a.optString("tags"))
-                ok("Saved plan for ${v.date}: \"${v.title}\".")
+            "video_status" -> {
+                val v = Store.todayVideo()
+                val up = if (v.uploadAt > 0) java.time.Instant.ofEpochMilli(v.uploadAt).atZone(java.time.ZoneId.systemDefault()).toLocalTime().withSecond(0).withNano(0).toString() else "-"
+                ok("status=${v.status}; topic=${v.topic}; title=${v.title}; uploadAt=$up; youtubeId=${v.youtubeId.ifBlank { "-" }}; error=${v.error.ifBlank { "-" }}; revisions=${v.revisions}")
             }
-            "find_new_video" -> {
-                if (!VideoTools.canReadVideos(context)) return err("Brahma can't see videos on the phone. Ask the user to allow 'Photos and videos' (Allow all) in Brahma's Setup, or use Gemini's Share button to send it to YouTube instead.")
-                VideoTools.findNewVideo(context, a.optInt("minutes", 30)).ifBlank { null }?.let { ok(it) }
-                    ?: err("No new video saved in that time. Make sure the Download finished (check for a 'Downloaded' message), then try again.")
+            "remake_video" -> {
+                if (com.brahma.echo.studio.StudioRunner.isBusy) return ok("A video job is already running in the background. I'll call when it's done.")
+                val st = Store.settings.value
+                if (st.elevenKey.isBlank()) return err("No ElevenLabs key in Setup → Daily YouTube video. Ask the user to add it.")
+                com.brahma.echo.studio.StudioRunner.start(context, com.brahma.echo.studio.StudioRunner.KIND_MAKE, a.optString("notes"))
+                ok("Started in the background (about 6-10 minutes). Tell the user you'll call when it's ready.")
+            }
+            "approve_video" -> {
+                val v = Store.todayVideo()
+                if (v.status !in setOf("ready", "approved") || v.filePath.isBlank()) return err("There's no finished video to approve (status: ${v.status}).")
+                VideoTools.approve(Agent.lastUserText)?.let { return err(it) }
+                val at = com.brahma.echo.studio.StudioRunner.approve(context, a.optBoolean("upload_now", false))
+                val time = java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).toLocalTime().withSecond(0).withNano(0)
+                ok("Approved. It uploads in the background at $time (as private; the user then taps the notification to make it Public).")
             }
             "show_video" -> {
                 val v = Store.todayVideo()
-                if (v.uri.isBlank()) return err("Today's video file isn't saved yet.")
+                if (v.uri.isBlank()) return err("Today's video isn't made yet.")
                 if (!startActivity(context, VideoTools.viewIntent(v.uri))) return err("No video player could open it.")
                 ok("Playing it. The user can press Back to return.")
             }
-            "return_to_call" -> {
-                if (VideoTools.callIsOpen()) {
-                    startActivity(context, CallActivity.bringToFront(context))
-                    delay(1200)
-                    ok("Call screen is back. Now give your spoken reply.")
-                } else {
-                    VideoTools.notifyReady(context)
-                    ok("The user isn't on the call; I sent them a 'video ready' notification.")
-                }
-            }
-            "approve_video" -> {
-                VideoTools.approve(Agent.lastUserText)?.let { return err(it) }
-                ok("Approved. Now share_to_youtube and complete the upload.")
-            }
-            "share_to_youtube" -> {
-                val v = Store.todayVideo()
-                if (!VideoTools.isApproved(v)) return err("Not approved yet. Ask the user to approve first.")
-                if (v.uri.isBlank()) return err("No downloaded file. Open the video in the Gemini app and use its Share button, then choose YouTube.")
-                if (!startActivity(context, VideoTools.shareToYouTubeIntent(v))) return err("The YouTube app isn't installed or refused the video.")
-                BrahmaAccessibilityService.instance?.settle(4000) ?: delay(3000)
-                ok("YouTube opened with the video. read_screen and continue: Next, fill title \"${v.title}\" and description, then Upload.")
-            }
             "call_user" -> {
                 when (com.brahma.echo.call.ProblemCall.ring(context, a.optString("reason"))) {
-                    com.brahma.echo.call.CallRinger.Outcome.ANSWERED -> ok("The user is on the call and heard the reason. Now ask what they want: try again, change something, or skip it today.")
+                    com.brahma.echo.call.CallRinger.Outcome.ANSWERED -> ok("The user answered the call. Now, in your reply, explain the problem in one or two short sentences and ask what they want: try again, change something, or skip it today.")
                     else -> ok("The user didn't answer; a missed-call notification is waiting. Stop here and give a one-line summary.")
                 }
-            }
-            "mark_published" -> {
-                Store.updateVideo { it.copy(status = "published") }
-                ok("Marked as published.")
             }
             "open_link" -> {
                 val url = a.optString("url")

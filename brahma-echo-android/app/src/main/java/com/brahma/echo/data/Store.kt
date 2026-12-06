@@ -44,6 +44,10 @@ data class Settings(
     val gemName: String = "",
     val channelNiche: String = "",
     val videoNotes: String = "",
+    val elevenKey: String = "",
+    val voiceId: String = "nZyvxotzaGDEPIaigNEe", // ElevenLabs "James - Calm, Measured and Husky"
+    val uploadMinutes: Int = 18 * 60,
+    val youtubeLinked: Boolean = false,
 )
 
 /** Today's video: what Brahma is making, where the file is, and whether the user approved it. */
@@ -58,6 +62,12 @@ data class VideoJob(
     val status: String = "planning", // planning | making | ready | approved | published
     val approvedAt: Long = 0,
     val revisions: Int = 0,
+    val script: String = "",
+    val filePath: String = "",
+    val uploadAt: Long = 0,
+    val youtubeId: String = "",
+    val notes: String = "",
+    val error: String = "",
 )
 
 /** True when Brahma has a working brain configured (Google key or Puter token). */
@@ -105,6 +115,7 @@ object Store {
             VideoJob(
                 o.getString("date"), o.optString("topic"), o.optString("title"), o.optString("description"), o.optString("tags"),
                 o.optString("uri"), o.optString("fileName"), o.optString("status", "planning"), o.optLong("approvedAt"), o.optInt("revisions"),
+                o.optString("script"), o.optString("filePath"), o.optLong("uploadAt"), o.optString("youtubeId"), o.optString("notes"), o.optString("error"),
             )
         }.getOrNull()
         chat.value = readList("chat") { ChatMsg(it.getString("id"), it.getString("role"), it.getString("text"), it.optLong("at")) }
@@ -144,6 +155,10 @@ object Store {
             gemName = o.optString("gemName", d.gemName),
             channelNiche = o.optString("channelNiche", d.channelNiche),
             videoNotes = o.optString("videoNotes", d.videoNotes),
+            elevenKey = o.optString("elevenKey", d.elevenKey),
+            voiceId = o.optString("voiceId", d.voiceId).ifBlank { d.voiceId },
+            uploadMinutes = o.optInt("uploadMinutes", d.uploadMinutes),
+            youtubeLinked = o.optBoolean("youtubeLinked", d.youtubeLinked),
         )
     }
 
@@ -161,6 +176,7 @@ object Store {
             .put("briefingWeb", s.briefingWeb).put("confirmRisky", s.confirmRisky).put("voiceLang", s.voiceLang)
             .put("dailyVideo", s.dailyVideo).put("morningCall", s.morningCall).put("gemName", s.gemName)
             .put("channelNiche", s.channelNiche).put("videoNotes", s.videoNotes)
+            .put("elevenKey", s.elevenKey).put("voiceId", s.voiceId).put("uploadMinutes", s.uploadMinutes).put("youtubeLinked", s.youtubeLinked)
         prefs.edit().putString("settings", o.toString()).apply()
         if (old.morningMinutes != s.morningMinutes || old.eveningMinutes != s.eveningMinutes ||
             old.morningOn != s.morningOn || old.eveningOn != s.eveningOn
@@ -332,7 +348,9 @@ object Store {
         prefs.edit().putString(
             "video", JSONObject().put("date", v.date).put("topic", v.topic).put("title", v.title).put("description", v.description)
                 .put("tags", v.tags).put("uri", v.uri).put("fileName", v.fileName).put("status", v.status)
-                .put("approvedAt", v.approvedAt).put("revisions", v.revisions).toString()
+                .put("approvedAt", v.approvedAt).put("revisions", v.revisions)
+                .put("script", v.script).put("filePath", v.filePath).put("uploadAt", v.uploadAt).put("youtubeId", v.youtubeId)
+                .put("notes", v.notes).put("error", v.error).toString()
         ).apply()
     }
 

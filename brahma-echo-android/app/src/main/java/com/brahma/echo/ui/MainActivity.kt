@@ -11,6 +11,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.core.content.ContextCompat
 import com.brahma.echo.brain.Agent
 import com.brahma.echo.data.Store
@@ -35,6 +37,33 @@ class MainActivity : ComponentActivity() {
 
     private val otherPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         resumeTick.intValue++
+    }
+
+    /** Google's consent screen for YouTube uploads (one time). */
+    private val youtubeConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        val ok = runCatching {
+            com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(this)
+                .getAuthorizationResultFromIntent(r.data).accessToken != null
+        }.getOrDefault(false)
+        Store.updateSettings { it.copy(youtubeLinked = ok) }
+        Toast.makeText(this, if (ok) "YouTube connected" else "YouTube wasn't connected", Toast.LENGTH_LONG).show()
+    }
+
+    fun connectYouTube() {
+        lifecycleScope.launch {
+            try {
+                val r = com.brahma.echo.studio.YouTube.authorize(this@MainActivity)
+                if (r.hasResolution()) {
+                    val pi = r.pendingIntent ?: error("no consent screen")
+                    youtubeConsent.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
+                } else {
+                    Store.updateSettings { it.copy(youtubeLinked = r.accessToken != null) }
+                    Toast.makeText(this@MainActivity, "YouTube connected", Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, "Google said: ${e.message}. Check the Google Cloud setup steps.", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

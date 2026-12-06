@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import com.brahma.echo.BrahmaApp
 import com.brahma.echo.R
 import com.brahma.echo.data.Store
+import com.brahma.echo.studio.StudioRunner
 import com.brahma.echo.ui.MainActivity
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -45,6 +46,11 @@ object Scheduler {
 
         if (s.morningOn) wanted["$ACTION_MORNING|daily"] = nextDaily(s.morningMinutes)
         if (s.eveningOn) wanted["$ACTION_EVENING|daily"] = nextDaily(s.eveningMinutes)
+        // Daily video: start making it ~40 minutes before the morning call; upload an approved one at its time.
+        if (s.dailyVideo) wanted["${StudioRunner.KIND_PREP}|daily"] = nextDaily(((s.morningMinutes - 40) % 1440 + 1440) % 1440)
+        Store.video.value?.let { v ->
+            if (v.status == "approved" && v.uploadAt > 0) wanted["${StudioRunner.KIND_UPLOAD}|${v.date}"] = maxOf(v.uploadAt, now + 2000)
+        }
         Store.reminders.value.filter { !it.fired && it.at > now - 60_000 }.forEach {
             wanted["$ACTION_REMINDER|${it.id}"] = maxOf(it.at, now + 1000)
         }
@@ -119,6 +125,8 @@ private fun fallback(context: Context, action: String, id: String) {
         Scheduler.ACTION_EVENT -> Store.events.value.find { it.id == id }?.let {
             Notifier.reminder(context, it.title, "Starts at " + Briefing.timeOf(it.start), it.id.hashCode())
         }
+        StudioRunner.KIND_PREP, StudioRunner.KIND_UPLOAD ->
+            Notifier.reminder(context, "Today's video", "Android stopped Brahma from working in the background. Open Brahma and allow 'Battery: unrestricted' in Setup.", 77)
         else -> Notifier.briefing(
             context,
             if (action == Scheduler.ACTION_MORNING) "Morning briefing" else "Evening review",

@@ -38,12 +38,12 @@ object CallRinger {
     val isRinging: Boolean get() = pending?.isActive == true
 
     /** Rings until answered, declined or [timeoutMs] passes. Call from a foreground service. */
-    suspend fun ring(context: Context, timeoutMs: Long = 60_000, reason: String? = null): Outcome {
+    suspend fun ring(context: Context, timeoutMs: Long = 60_000, reason: String? = null, title: String? = null): Outcome {
         val app = context.applicationContext
         pending?.complete(Outcome.DECLINED)
         val d = CompletableDeferred<Outcome>()
         pending = d
-        postCallNotification(app, reason)
+        postCallNotification(app, reason, title)
         startSound(app)
         val r = withTimeoutOrNull(timeoutMs) { d.await() } ?: Outcome.MISSED
         stopSound()
@@ -116,7 +116,7 @@ object CallRinger {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-    private fun postCallNotification(context: Context, reason: String?) {
+    private fun postCallNotification(context: Context, reason: String?, title: String?) {
         val s = Store.settings.value
         val caller = Person.Builder().setName(s.assistantName).setImportant(true).build()
         val decline = PendingIntent.getBroadcast(
@@ -126,7 +126,7 @@ object CallRinger {
         val n = NotificationCompat.Builder(context, BrahmaApp.CH_CALL)
             .setSmallIcon(R.drawable.ic_stat_brahma)
             .setContentTitle("${s.assistantName} is calling")
-            .setContentText(reason?.let { "Problem: $it" } ?: if (s.dailyVideo) "Your schedule and today's video" else "Your morning briefing")
+            .setContentText(reason?.let { "Problem: $it" } ?: title ?: if (s.dailyVideo) "Your schedule and today's video" else "Your morning briefing")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .addPerson(caller)

@@ -10,6 +10,7 @@ import com.brahma.echo.BrahmaApp
 import com.brahma.echo.R
 import com.brahma.echo.call.CallRinger
 import com.brahma.echo.call.CallSession
+import com.brahma.echo.studio.StudioRunner
 import com.brahma.echo.data.Store
 import com.brahma.echo.data.brainReady
 import com.brahma.echo.voice.Speaker
@@ -63,6 +64,7 @@ class BriefingService : Service() {
         val s = Store.settings.value
         val who = if (s.ownerName.isNotBlank()) s.ownerName + ", " else ""
         when (kind) {
+            StudioRunner.KIND_PREP, StudioRunner.KIND_MAKE, StudioRunner.KIND_UPLOAD -> StudioRunner.handle(this@BriefingService, kind, id)
             Scheduler.ACTION_MORNING, ACTION_CALL_NOW -> if (kind == ACTION_CALL_NOW || (s.morningCall && s.brainReady)) {
                 // Brahma calls: ring until answered; the call screen takes over the conversation.
                 if (!CallSession.active.value) CallRinger.ring(this@BriefingService)
