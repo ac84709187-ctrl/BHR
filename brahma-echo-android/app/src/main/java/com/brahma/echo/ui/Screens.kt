@@ -618,7 +618,11 @@ private fun SetupTab(activity: MainActivity, tick: Int) {
                 }
                 Field(s.voiceId, { v -> Store.updateSettings { it.copy(voiceId = v.trim()) } }, "Voice ID (default: James, husky)", Modifier.fillMaxWidth())
                 TimeRow("Upload time", s.uploadMinutes, true, {}, { m -> Store.updateSettings { it.copy(uploadMinutes = m) } })
-                SetupRow("YouTube channel", "Connect once so Brahma can upload in the background (needs the Google Cloud steps)", s.youtubeLinked) { activity.connectYouTube() }
+                Field(s.ytClientId, { v -> Store.updateSettings { it.copy(ytClientId = v.trim()) } }, "Google Client ID (TVs and Limited Input devices)", Modifier.fillMaxWidth())
+                Field(s.ytClientSecret, { v -> Store.updateSettings { it.copy(ytClientSecret = v.trim()) } }, "Google Client secret", Modifier.fillMaxWidth(), password = true)
+                val ytMsg by com.brahma.echo.studio.YouTube.connectMsg.collectAsState()
+                SetupRow("YouTube channel", if (s.youtubeLinked) "Connected" else "Tap to get a code, then type it at google.com/device", s.youtubeLinked) { activity.connectYouTube() }
+                if (ytMsg.isNotBlank()) Text(ytMsg, color = C.Gold, fontSize = 13.sp)
                 val v = video?.takeIf { it.date == java.time.LocalDate.now().toString() }
                 Text(
                     if (v == null) "Today's video: not started" else "Today's video: ${v.status}" + (if (v.title.isNotBlank()) " · ${v.title}" else "") + (if (v.error.isNotBlank()) "\nProblem: ${v.error}" else ""),

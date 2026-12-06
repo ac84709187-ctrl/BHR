@@ -2,12 +2,7 @@ package com.brahma.echo.studio
 
 import android.content.Context
 import com.brahma.echo.data.Store
-import com.google.android.gms.auth.api.identity.AuthorizationRequest
-import com.google.android.gms.auth.api.identity.AuthorizationResult
-import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -32,23 +27,76 @@ object YouTube {
         .writeTimeout(600, TimeUnit.SECONDS)
         .build()
 
-    fun request(): AuthorizationRequest =
-        AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(SCOPE))).build()
+    /** Text shown in Setup while connecting ("Go to google.com/device and type XXXX-XXXX"). */
+    val connectMsg = kotlinx.coroutines.flow.MutableStateFlow("")
 
-    /** Asks Google for upload permission. The result may need the user to tap through a consent screen. */
-    suspend fun authorize(context: Context): AuthorizationResult =
-        Identity.getAuthorizationClient(context).authorize(request()).await()
+    private fun post(url: String, form: Map<String, String>): Pair<Int, JSONObject> {
+        val body = okhttp3.FormBody.Builder().also { b -> form.forEach { (k, v) -> b.add(k, v) } }.build()
+        http.newCall(Request.Builder().url(url).post(body).build()).execute().use { r ->
+            val t = r.body?.string().orEmpty()
+            return r.code to (runCatching { JSONObject(t) }.getOrDefault(JSONObject().put("error", t.take(150))))
+        }
+    }
 
-    /** A fresh access token without any screen, or an error telling the user to reconnect. */
-    private suspend fun token(context: Context): String {
-        val r = try { authorize(context) } catch (e: Exception) {
-            throw StudioException("Google sign-in for YouTube failed (${e.message}). Open Brahma Setup and tap Connect YouTube")
+    /** One-time sign-in with a code typed at google.com/device. Saves a refresh token for background use. */
+    suspend fun connect(openBrowser: (String) -> Unit): Boolean = withContext(Dispatchers.IO) {
+        val st = Store.settings.value
+        if (st.ytClientId.isBlank() || st.ytClientSecret.isBlank()) { connectMsg.value = "Paste the Client ID and Client secret first."; return@withContext false }
+        try {
+            val (code, j) = post("https://oauth2.googleapis.com/device/code", mapOf("client_id" to st.ytClientId.trim(), "scope" to SCOPE))
+            if (code != 200) {
+                connectMsg.value = "Google said: ${j.optString("error")} ${j.optString("error_description")}. Check the Client ID, and that the client type is \"TVs and Limited Input devices\"."
+                return@withContext false
+            }
+            val user = j.getString("user_code"); val dev = j.getString("device_code")
+            val url = j.optString("verification_url", "https://www.google.com/device")
+            var wait = j.optInt("interval", 5) * 1000L
+            val until = System.currentTimeMillis() + j.optInt("expires_in", 1800) * 1000L
+            connectMsg.value = "Open $url and type this code: $user"
+            withContext(Dispatchers.Main) { openBrowser(url) }
+            while (System.currentTimeMillis() < until) {
+                kotlinx.coroutines.delay(wait)
+                val (c, t) = post("https://oauth2.googleapis.com/token", mapOf(
+                    "client_id" to st.ytClientId.trim(), "client_secret" to st.ytClientSecret.trim(),
+                    "device_code" to dev, "grant_type" to "urn:ietf:params:oauth:grant-type:device_code"))
+                if (c == 200 && t.optString("refresh_token").isNotBlank()) {
+                    Store.updateSettings { it.copy(ytRefresh = t.getString("refresh_token"), youtubeLinked = true) }
+                    connectMsg.value = "YouTube connected ✓"
+                    return@withContext true
+                }
+                when (t.optString("error")) {
+                    "authorization_pending" -> {}
+                    "slow_down" -> wait += 5000
+                    "access_denied" -> { connectMsg.value = "You tapped Deny. Try again and tap Allow."; return@withContext false }
+                    "" -> {}
+                    else -> { connectMsg.value = "Google said: ${t.optString("error")} ${t.optString("error_description")}"; return@withContext false }
+                }
+            }
+            connectMsg.value = "The code expired. Tap Connect YouTube to get a new one."
+            false
+        } catch (e: Exception) {
+            connectMsg.value = "No internet, or Google didn't answer (${e.message})."
+            false
         }
-        if (r.hasResolution()) {
-            Store.updateSettings { it.copy(youtubeLinked = false) }
-            throw StudioException("YouTube needs you to connect again. Open Brahma Setup and tap Connect YouTube")
+    }
+
+    /** A fresh access token from the saved refresh token: no screen needed. */
+    private suspend fun token(context: Context): String = withContext(Dispatchers.IO) {
+        val st = Store.settings.value
+        if (st.ytRefresh.isBlank()) throw StudioException("YouTube isn't connected. Open Brahma Setup and tap Connect YouTube")
+        val (c, t) = try {
+            post("https://oauth2.googleapis.com/token", mapOf(
+                "client_id" to st.ytClientId.trim(), "client_secret" to st.ytClientSecret.trim(),
+                "refresh_token" to st.ytRefresh, "grant_type" to "refresh_token"))
+        } catch (e: Exception) { throw StudioException("couldn't reach Google (no internet?)") }
+        if (c != 200) {
+            if (t.optString("error") == "invalid_grant") {
+                Store.updateSettings { it.copy(youtubeLinked = false, ytRefresh = "") }
+                throw StudioException("YouTube access expired. Open Brahma Setup and tap Connect YouTube again (publish your Google app so this stops happening)")
+            }
+            throw StudioException("Google refused the YouTube login: ${t.optString("error")} ${t.optString("error_description")}")
         }
-        return r.accessToken ?: throw StudioException("Google gave no YouTube token. Tap Connect YouTube in Setup")
+        t.optString("access_token").ifBlank { throw StudioException("Google gave no YouTube token") }
     }
 
     /** Uploads [file] as PRIVATE (YouTube requires this for personal API projects). Returns the video id. */

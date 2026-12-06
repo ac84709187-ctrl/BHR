@@ -48,6 +48,9 @@ data class Settings(
     val voiceId: String = "nZyvxotzaGDEPIaigNEe", // ElevenLabs "James - Calm, Measured and Husky"
     val uploadMinutes: Int = 18 * 60,
     val youtubeLinked: Boolean = false,
+    val ytClientId: String = "",
+    val ytClientSecret: String = "",
+    val ytRefresh: String = "",
 )
 
 /** Today's video: what Brahma is making, where the file is, and whether the user approved it. */
@@ -159,6 +162,7 @@ object Store {
             voiceId = o.optString("voiceId", d.voiceId).ifBlank { d.voiceId },
             uploadMinutes = o.optInt("uploadMinutes", d.uploadMinutes),
             youtubeLinked = o.optBoolean("youtubeLinked", d.youtubeLinked),
+            ytClientId = o.optString("ytClientId", ""), ytClientSecret = o.optString("ytClientSecret", ""), ytRefresh = o.optString("ytRefresh", ""),
         )
     }
 
@@ -177,6 +181,7 @@ object Store {
             .put("dailyVideo", s.dailyVideo).put("morningCall", s.morningCall).put("gemName", s.gemName)
             .put("channelNiche", s.channelNiche).put("videoNotes", s.videoNotes)
             .put("elevenKey", s.elevenKey).put("voiceId", s.voiceId).put("uploadMinutes", s.uploadMinutes).put("youtubeLinked", s.youtubeLinked)
+            .put("ytClientId", s.ytClientId).put("ytClientSecret", s.ytClientSecret).put("ytRefresh", s.ytRefresh)
         prefs.edit().putString("settings", o.toString()).apply()
         if (old.morningMinutes != s.morningMinutes || old.eveningMinutes != s.eveningMinutes ||
             old.morningOn != s.morningOn || old.eveningOn != s.eveningOn
